@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin · Ismoil SMM Shop</title>
+<style>
+:root{--bg:#0c1024;--panel:#151b3b;--p2:#1c2349;--line:#262f5e;--tx:#eef1ff;--mut:#8f97c8;--acc:#5b7cff;--sun:#ffc857;--ok:#3ddc97;--bad:#ff6b8b}
+@media(prefers-color-scheme:light){:root{--bg:#f3f5ff;--panel:#fff;--p2:#eaedff;--line:#d9dffa;--tx:#14183a;--mut:#6a719f;--acc:#3f5df0;--sun:#b27700;--ok:#139c63;--bad:#d6335b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+#login{max-width:340px;margin:14vh auto;padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:18px}
+#app{display:none;min-height:100vh}
+aside{position:fixed;left:0;top:0;bottom:0;width:210px;background:var(--panel);border-right:1px solid var(--line);padding:16px 10px;overflow:auto}
+aside h3{margin:4px 10px 16px;font-size:16px}
+aside a{display:flex;justify-content:space-between;padding:10px 12px;border-radius:10px;color:var(--mut);cursor:pointer;font-weight:600}
+aside a.on{background:var(--p2);color:var(--tx)}aside .badge{background:var(--bad);color:#fff;border-radius:99px;padding:0 7px;font-size:12px}
+main{margin-left:210px;padding:22px;max-width:1200px}
+@media(max-width:760px){aside{position:static;width:auto;display:flex;overflow:auto;padding:8px;border:0;border-bottom:1px solid var(--line)}aside h3{display:none}aside a{white-space:nowrap}main{margin:0;padding:14px}}
+h2{margin:0 0 14px}input,select,textarea,button{font:inherit}
+input,select,textarea{background:var(--p2);color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 11px;width:100%}
+button{background:var(--acc);color:#fff;border:0;border-radius:9px;padding:9px 14px;cursor:pointer;font-weight:600}
+button.s{background:var(--p2);color:var(--tx)}button.d{background:transparent;color:var(--bad);border:1px solid var(--bad)}button.g{background:var(--ok);color:#06251a}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}.card .l{color:var(--mut);font-size:12.5px}.card .v{font-size:22px;font-weight:800;margin-top:4px}
+.tw{overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;min-width:640px}th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}th{color:var(--mut);font-weight:600;font-size:12.5px}tr:last-child td{border:0}
+.bar{display:flex;align-items:flex-end;gap:6px;height:140px;margin:10px 0 4px}.bar div{flex:1;background:var(--acc);border-radius:5px 5px 0 0;min-height:2px;position:relative}.bar div span{position:absolute;bottom:-18px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--mut);white-space:nowrap}
+.tools{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}.tools input,.tools select{width:auto;flex:1;min-width:140px}
+.st{padding:2px 9px;border-radius:99px;background:var(--p2);font-size:12px;font-weight:700}.ok{color:var(--ok)}.bad{color:var(--bad)}.sun{color:var(--sun)}
+#modal{position:fixed;inset:0;background:rgba(5,8,25,.65);display:none;place-items:center;padding:14px;z-index:9}#modal.on{display:grid}
+#mb{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;width:100%;max-width:520px;max-height:90vh;overflow:auto}
+label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12.5px}.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#toast{position:fixed;right:16px;bottom:16px;background:var(--p2);border:1px solid var(--line);padding:11px 16px;border-radius:12px;display:none;z-index:20}
+.pill{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="login"><h2>Admin panel</h2><label>Login</label><input id="lu" autocomplete="username"><label>Parol</label><input id="lp" type="password" autocomplete="current-password"><br><br><button id="lb" style="width:100%">Kirish</button><div id="le" class="bad" style="margin-top:10px"></div></div>
+<div id="app"><aside><h3>🛒 SMM Shop</h3>
+<a data-t="stats">Statistika</a><a data-t="users">Foydalanuvchilar</a><a data-t="orders">Buyurtmalar</a><a data-t="products">Mahsulotlar</a><a data-t="payments">To'lovlar <span class="badge" id="pb" style="display:none"></span></a><a data-t="promos">Promokodlar</a><a data-t="settings">Narx va sozlamalar</a><a data-t="apis">API holati</a><a data-t="broadcast">Xabar yuborish</a><a id="lo">Chiqish</a></aside>
+<main id="m"></main></div>
+<div id="modal"><div id="mb"></div></div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>Math.round(n||0).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ')+" so'm";
+const ST={pending:'Kutilmoqda',processing:'Jarayonda',completed:'Bajarildi',partial:'Qisman',canceled:'Bekor',error:'Xato',submitted:'Tekshiruvda',approved:'Tasdiqlangan',rejected:'Rad etilgan'};
+const CATS={insta:'Instagram',tg:'Telegram',tiktok:'TikTok',other_smm:'Boshqa SMM',gift:'Gift',premium:'Premium',stars:'Stars'};
+let tab='stats',busy=false,page=1;
+async function A(path,method='GET',body){
+  const r=await fetch('/admin/api'+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,credentials:'same-origin'});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401&&path!=='/login'){showLogin();throw new Error('auth')}
+  if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:'Xatolik');
+  return d;
+}
+function toast(m,bad){const t=$('#toast');t.textContent=m;t.style.display='block';t.style.borderColor=bad?'var(--bad)':'var(--line)';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',2800)}
+const E=e=>{if(e.message!=='auth')toast(e.message,true)};
+function showLogin(){$('#app').style.display='none';$('#login').style.display='block'}
+async function enter(){$('#login').style.display='none';$('#app').style.display='block';go(tab)}
+$('#lb').onclick=async()=>{try{await A('/login','POST',{username:$('#lu').value,password:$('#lp').value});enter()}catch(e){$('#le').textContent=e.message}};
+$('#lp').onkeydown=e=>{if(e.key==='Enter')$('#lb').click()};
+$('#lo').onclick=async()=>{await A('/logout','POST',{});showLogin()};
+document.querySelectorAll('aside a[data-t]').forEach(a=>a.onclick=()=>{page=1;go(a.dataset.t)});
+function modal(html){$('#mb').innerHTML=html;$('#modal').classList.add('on')}
+function closeM(){$('#modal').classList.remove('on')}
+$('#modal').onclick=e=>{if(e.target.id==='modal')closeM()};
+const tbl=(h,rows)=>`<div class="tw"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.join('')||`<tr><td colspan="${h.length}" style="text-align:center;color:var(--mut)">Ma'lumot yo'q</td></tr>`}</table></div>`;
+const pager=()=>`<div class="tools" style="margin-top:12px"><button class="s" onclick="page=Math.max(1,page-1);go(tab)">←</button><span style="align-self:center">${page}</span><button class="s" onclick="page++;go(tab)">→</button></div>`;
+async function go(t){
+  tab=t;document.querySelectorAll('aside a[data-t]').forEach(a=>a.classList.toggle('on',a.dataset.t===t));
+  try{await V[t]()}catch(e){E(e)}
+  A('/payments?status=submitted').then(p=>{const b=$('#pb');b.style.display=p.length?'inline':'none';b.textContent=p.length}).catch(()=>{});
+}
+const V={
+async stats(){
+  const s=await A('/stats');
+  const bars=(arr,lab)=>{const mx=Math.max(1,...arr.map(x=>x.rev));return `<div class="bar" style="margin-bottom:26px">${arr.map(x=>`<div title="${x.d}: ${money(x.rev)} (foyda ${money(x.profit)})" style="height:${Math.max(2,x.rev/mx*100)}%"><span>${lab(x.d)}</span></div>`).join('')||'<span class="mut">Ma\'lumot yo\'q</span>'}</div>`};
+  const c=(l,v,cl='')=>`<div class="card"><div class="l">${l}</div><div class="v ${cl}">${v}</div></div>`;
+  $('#m').innerHTML=`<h2>Statistika</h2><div class="cards">${c('Foydalanuvchilar',s.users+' <small class="mut">(+'+s.users_today+' bugun)</small>')}${c('Buyurtmalar',s.orders+' <small class="mut">('+s.orders_active+' faol)</small>')}${c('Kunlik daromad',money(s.rev_today))}${c('Kunlik foyda',money(s.profit_today),'ok')}${c('Oylik daromad',money(s.rev_month))}${c('Oylik foyda',money(s.profit_month),'ok')}${c('Bugungi to\'ldirish',money(s.dep_today))}${c('Oylik to\'ldirish',money(s.dep_month))}${c('Foydalanuvchilar balansi',money(s.balance_total),'sun')}${c('Tekshiruvdagi to\'lovlar',s.pay_pending,s.pay_pending?'bad':'')}</div>
+  <div class="card"><b>So'nggi 14 kun daromadi</b>${bars(s.daily,d=>d.slice(8))}</div><br><div class="card"><b>Oylik daromad</b>${bars(s.monthly,d=>d)}</div><p class="mut">Foyda = sotuv narxi − tannarx (buyurtma vaqtidagi kurs bilan). Sana: Toshkent vaqti.</p>`;
+},
+async users(){
+  const q=($('#uq')||{}).value||'';const u=await A(`/users?q=${encodeURIComponent(q)}&page_=${page}`);
+  $('#m').innerHTML=`<h2>Foydalanuvchilar</h2><div class="tools"><input id="uq" placeholder="ID, username yoki ism" value="${esc(q)}"><button onclick="page=1;go('users')">Qidirish</button></div>`+tbl(['ID','Ism','Username','Balans','Holat',''],u.map(x=>`<tr><td>${x.id}</td><td>${esc(x.first_name)}</td><td>${x.username?'@'+esc(x.username):'-'}</td><td><b>${money(x.balance)}</b></td><td>${x.banned?'<span class="bad">Bloklangan</span>':'Faol'}</td><td style="white-space:nowrap"><button class="s" onclick="balModal(${x.id})">Balans</button> <button class="${x.banned?'g':'d'}" onclick="ban(${x.id},${!x.banned})">${x.banned?'Ochish':'Bloklash'}</button></td></tr>`))+pager();
+},
+async orders(){
+  const st=($('#os')||{}).value||'';const o=await A(`/orders?status=${st}&page_=${page}`);
+  $('#m').innerHTML=`<h2>Buyurtmalar</h2><div class="tools"><select id="os" onchange="page=1;go('orders')"><option value="">Hammasi</option>${Object.keys(ST).slice(0,6).map(k=>`<option value="${k}" ${k===st?'selected':''}>${ST[k]}</option>`).join('')}</select></div>`+tbl(['#','Foydalanuvchi','Mahsulot','Havola','Miq.','Narx','Holat','Vaqt'],o.map(x=>`<tr><td>${x.id}</td><td>${x.username?'@'+esc(x.username):x.user_id}</td><td>${esc(x.product_name)}<div class="mut" style="font-size:12px">${esc(x.provider)}</div></td><td style="max-width:200px;word-break:break-all">${esc(x.link)}</td><td>${x.quantity}</td><td>${money(x.price)}</td><td><select onchange="setSt(${x.id},this.value)" style="width:auto">${['pending','processing','completed','partial','canceled','error'].map(k=>`<option value="${k}" ${k===x.status?'selected':''}>${ST[k]}</option>`).join('')}</select></td><td class="mut">${esc(x.created_at.slice(5,16))}</td></tr>`))+pager();
+},
+async products(){
+  const q=($('#pq')||{}).value||'',c=($('#pc')||{}).value||'';const p=await A(`/products?q=${encodeURIComponent(q)}&category=${c}&page_=${page}`);
+  $('#m').innerHTML=`<h2>Mahsulotlar</h2><div class="tools"><input id="pq" placeholder="Nomi bo'yicha qidirish" value="${esc(q)}"><select id="pc"><option value="">Barcha kategoriya</option>${Object.entries(CATS).map(([k,v])=>`<option value="${k}" ${k===c?'selected':''}>${v}</option>`).join('')}</select><button onclick="page=1;go('products')">Qidirish</button><button class="g" onclick="prodModal()">+ Qo'shish</button><button class="s" onclick="smmSync()">SMM xizmatlarini yuklash</button></div>`+tbl(['#','Kategoriya','Nomi','Provayder','Tannarx','Sotuv narxi','Holat',''],p.map(x=>`<tr><td>${x.id}</td><td>${CATS[x.category]}</td><td style="max-width:260px">${esc(x.name)}</td><td>${x.provider}</td><td>${x.cost}</td><td>${x.sale_price?money(x.sale_price):'<span class="bad">yo\'q</span>'}${x.unit_qty>1?' /'+x.unit_qty:''}</td><td>${x.sellable?'<span class="ok">Sotuvda</span>':'<span class="bad">Yopiq</span>'}</td><td style="white-space:nowrap"><button class="s" onclick='prodModal(${JSON.stringify(x).replace(/'/g,"&#39;")})'>Tahrir</button> <button class="d" onclick="delProd(${x.id})">O'chirish</button></td></tr>`))+pager()+`<p class="mut">«Yopiq» — faol emas, API ulanmagan yoki narx aniqlanmagan (kurs/ustama sozlanmagan). Bunday mahsulotlar mijozga ko'rinmaydi.</p>`;
+},
+async payments(){
+  const st=($('#ps')||{}).value||'submitted';const p=await A(`/payments?status=${st}&page_=${page}`);
+  $('#m').innerHTML=`<h2>To'lovlar</h2><div class="tools"><select id="ps" onchange="page=1;go('payments')">${['submitted','pending','approved','rejected',''].map(k=>`<option value="${k}" ${k===st?'selected':''}>${k?ST[k]:'Hammasi'}</option>`).join('')}</select></div>`+tbl(['#','Foydalanuvchi','Summa','Izoh kodi','Holat','Vaqt',''],p.map(x=>`<tr><td>${x.id}</td><td>${x.username?'@'+esc(x.username):x.user_id}</td><td><b>${money(x.amount)}</b></td><td>P${x.id}</td><td>${ST[x.status]}</td><td class="mut">${esc(x.created_at.slice(5,16))}</td><td style="white-space:nowrap">${['pending','submitted'].includes(x.status)?`<button class="g" onclick="payAct(${x.id},'approve')">Tasdiqlash</button> <button class="d" onclick="payAct(${x.id},'reject')">Rad etish</button>`:''}</td></tr>`))+pager()+`<p class="mut">Pul kartangizga tushganini bank ilovasida tekshirib, faqat shundan so'ng tasdiqlang. Balans faqat shu yerdan, server orqali to'ldiriladi.</p>`;
+},
+async promos(){
+  const p=await A('/promos');
+  $('#m').innerHTML=`<h2>Promokodlar</h2><div class="card" style="margin-bottom:14px"><div class="g2"><div><label>Kod</label><input id="pcode" placeholder="YANGIYIL"></div><div><label>Bonus (so'm)</label><input id="pbonus" type="number"></div></div><label>Umumiy limit (0 = cheksiz; har bir foydalanuvchi faqat 1 marta ishlatadi)</label><input id="pmax" type="number" value="0"><br><br><button onclick="addPromo()">Yaratish</button></div>`+tbl(['Kod','Bonus','Ishlatilgan','Limit','Holat',''],p.map(x=>`<tr><td><b>${esc(x.code)}</b></td><td>${money(x.bonus)}</td><td>${x.used}</td><td>${x.max_uses||'∞'}</td><td>${x.active?'<span class="ok">Faol</span>':'O\'chiq'}</td><td style="white-space:nowrap"><button class="s" onclick="togPromo(${x.id})">${x.active?'O\'chirish':'Yoqish'}</button> <button class="d" onclick="delPromo(${x.id})">O'chirish</button></td></tr>`));
+},
+async settings(){
+  const s=await A('/settings');const f=(k,l,t='text',h='')=>`<label>${l}</label><input id="s_${k}" type="${t}" value="${esc(s[k])}">${h?`<div class="mut" style="font-size:12px">${h}</div>`:''}`;
+  $('#m').innerHTML=`<h2>Narx va sozlamalar</h2><div class="card" style="max-width:640px"><div class="g2"><div>${f('markup','Foyda ustamasi (%)','number','Barcha SMM va raqamlar uchun umumiy')}</div><div>${f('min_topup',"Minimal to'ldirish (so'm)",'number')}</div><div>${f('usd_rate',"1 USD = ... so'm",'number',"SMM API narxlari USD'da. Bo'sh bo'lsa SMM mahsulotlar sotilmaydi")}</div><div>${f('rub_rate',"1 RUB = ... so'm",'number',"Raqamlar API narxlari RUB'da")}</div></div>
+  ${f('card_number','Karta raqami (to\'lov uchun)')}${f('card_owner','Karta egasi')}${f('support_username','Yordam username (@siz)')}
+  <label>Qo'lda bajariladigan mahsulotlar (Gift, Premium, Stars)</label><select id="s_allow_manual"><option value="0" ${s.allow_manual!=='1'?'selected':''}>O'chiq — sotuvga chiqmaydi</option><option value="1" ${s.allow_manual==='1'?'selected':''}>Yoqiq — buyurtmalarni o'zim bajaraman</option></select><div class="mut" style="font-size:12px">Premium/Stars/Gift uchun avto-yetkazib beruvchi API ulanmaguncha, mahsulot narxini o'zingiz belgilab, buyurtmalarni qo'lda bajarishingiz mumkin.</div><br><button onclick="saveSet()">Saqlash</button></div>`;
+},
+async apis(){
+  const a=await A('/api-status');const nm={bot:'Telegram bot',smm:'SMM panel API',fivesim:'Raqamlar API (5sim)',claude:'Claude API',card:"Karta ma'lumotlari"};
+  $('#m').innerHTML=`<h2>API holati</h2><div class="cards">${Object.keys(nm).map(k=>{const x=a[k];return `<div class="card"><div class="l">${nm[k]}</div><div class="v" style="font-size:16px"><span class="pill" style="background:${x.ok?'var(--ok)':x.configured?'var(--bad)':'var(--mut)'}"></span>${x.ok?'Ishlayapti':x.configured?'Xato':'Ulanmagan'}</div><div class="mut" style="font-size:12px">${esc(x.detail||'')}</div></div>`}).join('')}</div>
+  <h3>So'nggi API so'rovlari</h3>`+tbl(['Vaqt','Xizmat','Natija','Tafsilot'],a.log.map(x=>`<tr><td class="mut">${esc(x.created_at.slice(5,19))}</td><td>${x.name}</td><td>${x.ok?'<span class="ok">OK</span>':'<span class="bad">Xato</span>'}</td><td>${esc(x.detail)}</td></tr>`));
+},
+async broadcast(){
+  $('#m').innerHTML=`<h2>Xabar yuborish</h2><div class="card" style="max-width:600px"><label>Matn (barcha faol foydalanuvchilarga, HTML teglar: &lt;b&gt;, &lt;i&gt;)</label><textarea id="bt" rows="6"></textarea><br><br><button onclick="sendB()">Yuborish</button></div>`;
+}};
+async function balModal(id){modal(`<h3>Balans · ${id}</h3><label>Qo'shish (+) yoki ayirish (−), so'm</label><input id="bd" type="number" placeholder="50000 yoki -20000"><label>Izoh</label><input id="bn"><br><br><button onclick="doBal(${id})">Saqlash</button> <button class="s" onclick="closeM()">Bekor</button>`)}
+async function doBal(id){try{await A(`/users/${id}/balance`,'POST',{delta:parseInt($('#bd').value),note:$('#bn').value});closeM();toast('Saqlandi');go('users')}catch(e){E(e)}}
+async function ban(id,b){try{await A(`/users/${id}/ban`,'POST',{banned:b});go('users')}catch(e){E(e)}}
+async function setSt(id,s){try{await A(`/orders/${id}/status`,'POST',{status:s});toast('Holat yangilandi'+(s==='canceled'||s==='error'?' (pul qaytarildi)':''))}catch(e){E(e)}}
+async function payAct(id,a){if(!confirm(a==='approve'?`To'lov #${id} ni tasdiqlaysizmi? Balans to'ldiriladi.`:`To'lov #${id} ni rad etasizmi?`))return;try{await A(`/payments/${id}/${a}`,'POST',{});go('payments')}catch(e){E(e)}}
+async function addPromo(){try{await A('/promos','POST',{code:$('#pcode').value,bonus:parseInt($('#pbonus').value),max_uses:parseInt($('#pmax').value||0)});toast('Yaratildi');go('promos')}catch(e){E(e)}}
+async function togPromo(id){await A(`/promos/${id}/toggle`,'POST',{});go('promos')}
+async function delPromo(id){if(confirm("O'chirilsinmi?")){await A(`/promos/${id}`,'DELETE');go('promos')}}
+async function saveSet(){const b={};['markup','min_topup','usd_rate','rub_rate','card_number','card_owner','support_username','allow_manual'].forEach(k=>b[k]=$('#s_'+k).value);try{await A('/settings','POST',b);toast('Saqlandi ✅')}catch(e){E(e)}}
+async function sendB(){if(!confirm('Barcha foydalanuvchilarga yuborilsinmi?'))return;try{const r=await A('/broadcast','POST',{text:$('#bt').value});toast(r.queued+' ta foydalanuvchiga yuborilmoqda')}catch(e){E(e)}}
+async function smmSync(){toast('Yuklanmoqda...');try{const r=await A('/smm/sync','POST',{});toast(`Qo'shildi: ${r.added}, yangilandi: ${r.updated}`);go('products')}catch(e){E(e)}}
+async function delProd(id){if(confirm("Mahsulot o'chirilsinmi?")){await A('/products/'+id,'DELETE');go('products')}}
+function prodModal(p){
+  p=p||{category:'insta',name:'',provider:'manual',provider_ref:'',cost:0,price_override:'',markup:'',min_qty:1,max_qty:1,unit_qty:1,active:1,description:'',id:0};
+  const f=(k,l,t='text')=>`<div><label>${l}</label><input id="f_${k}" type="${t}" value="${esc(p[k]??'')}"></div>`;
+  modal(`<h3>${p.id?'Mahsulotni tahrirlash':"Yangi mahsulot"}</h3><label>Kategoriya</label><select id="f_category">${Object.entries(CATS).map(([k,v])=>`<option value="${k}" ${k===p.category?'selected':''}>${v}</option>`).join('')}</select>
+  ${f('name','Nomi')}<div class="g2"><div><label>Provayder</label><select id="f_provider"><option value="manual" ${p.provider==='manual'?'selected':''}>manual (qo'lda)</option><option value="smm" ${p.provider==='smm'?'selected':''}>smm (API)</option></select></div>${f('provider_ref','Provayder xizmat ID')}${f('cost','Tannarx (smm: USD, manual: so\'m)','number')}${f('price_override',"Qat'iy sotuv narxi (so'm)",'number')}${f('markup','Shaxsiy ustama % (bo\'sh = umumiy)','number')}${f('unit_qty','Narx necha dona uchun (SMM: 1000)','number')}${f('min_qty','Min','number')}${f('max_qty','Max','number')}</div>${f('description','Tavsif')}
+  <label>Holat</label><select id="f_active"><option value="1" ${p.active?'selected':''}>Faol</option><option value="0" ${!p.active?'selected':''}>O'chiq</option></select><br><button onclick="saveProd(${p.id})">Saqlash</button> <button class="s" onclick="closeM()">Bekor</button>`);
+}
+async function saveProd(id){
+  const g=k=>$('#f_'+k).value,n=k=>g(k)===''?null:Number(g(k));
+  const b={category:g('category'),name:g('name'),provider:g('provider'),provider_ref:g('provider_ref')||null,cost:n('cost')||0,price_override:n('price_override'),markup:n('markup'),min_qty:n('min_qty')||1,max_qty:n('max_qty')||1,unit_qty:n('unit_qty')||1,active:+g('active'),description:g('description')};
+  try{await A(id?'/products/'+id:'/products',id?'PUT':'POST',b);closeM();toast('Saqlandi');go('products')}catch(e){E(e)}
+}
+// Real vaqt: faol bo'lim har 6 soniyada yangilanadi (forma tahrirlanayotganda to'xtaydi)
+setInterval(()=>{if($('#app').style.display==='block'&&!$('#modal').classList.contains('on')&&['stats','orders','payments','users','apis'].includes(tab)&&!document.activeElement.matches('input,textarea')){go(tab)}},6000);
+A('/me').then(enter).catch(()=>showLogin());
+</script>
+</body>
+</html>

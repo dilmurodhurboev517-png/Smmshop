@@ -1,0 +1,120 @@
+import os
+import sqlite3
+import threading
+from . import config
+
+lock = threading.RLock()
+_dir = os.path.dirname(config.DB_PATH)
+if _dir:
+    os.makedirs(_dir, exist_ok=True)
+conn = sqlite3.connect(config.DB_PATH, check_same_thread=False, isolation_level=None)
+conn.row_factory = sqlite3.Row
+conn.execute("PRAGMA journal_mode=WAL")
+conn.execute("PRAGMA foreign_keys=ON")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY,
+  first_name TEXT, username TEXT,
+  balance INTEGER NOT NULL DEFAULT 0,
+  banned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS products(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  category TEXT NOT NULL,
+  name TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT 'manual',
+  provider_ref TEXT,
+  cost REAL NOT NULL DEFAULT 0,
+  price_override INTEGER,
+  markup REAL,
+  min_qty INTEGER NOT NULL DEFAULT 1,
+  max_qty INTEGER NOT NULL DEFAULT 1,
+  unit_qty INTEGER NOT NULL DEFAULT 1,
+  active INTEGER NOT NULL DEFAULT 1,
+  description TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_prod_ref ON products(provider, provider_ref) WHERE provider_ref IS NOT NULL;
+CREATE TABLE IF NOT EXISTS orders(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  product_id INTEGER,
+  product_name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  link TEXT, quantity INTEGER NOT NULL DEFAULT 1,
+  price INTEGER NOT NULL, cost INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending',
+  provider_order_id TEXT, result TEXT,
+  refunded INTEGER NOT NULL DEFAULT 0, refunded_amount INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_orders_user ON orders(user_id, id DESC);
+CREATE TABLE IF NOT EXISTS payments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
+  method TEXT NOT NULL DEFAULT 'card',
+  status TEXT NOT NULL DEFAULT 'pending',
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  checked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS promocodes(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE, bonus INTEGER NOT NULL,
+  max_uses INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS promo_uses(
+  promo_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  PRIMARY KEY(promo_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS balance_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL, delta INTEGER NOT NULL, reason TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS api_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT, ok INTEGER, detail TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+DEFAULTS = {"markup": "20", "min_topup": "5000", "allow_manual": "0"}
+
+
+def init():
+    with lock:
+        conn.executescript(SCHEMA)
+        for k, v in DEFAULTS.items():
+            conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+
+
+def q(sql, args=()):
+    with lock:
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def one(sql, args=()):
+    rows = q(sql, args)
+    return rows[0] if rows else None
+
+
+def ex(sql, args=()):
+    with lock:
+        return conn.execute(sql, args)
+
+
+def get_setting(key, default=""):
+    r = one("SELECT value FROM settings WHERE key=?", (key,))
+    return r["value"] if r and r["value"] is not None else default
+
+
+def set_setting(key, value):
+    ex("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))

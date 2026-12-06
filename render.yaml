@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: smm-shop
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    disk: {name: data, mountPath: /app/data, sizeGB: 1}
+    envVars:
+      - {key: BOT_TOKEN, sync: false}
+      - {key: ADMIN_PASSWORD, sync: false}
+      - {key: ADMIN_USERNAME, value: admin}
+      - {key: ADMIN_IDS, sync: false}
+      - {key: SECRET_KEY, generateValue: true}
