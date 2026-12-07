@@ -127,11 +127,12 @@ async function vHome() {
       ${tile('n', '📱', 'Raqam', c.number, "push(vNumbers)")}
       ${tile('g', '🎁', 'Gift', c.gift, "push(vList,'gift','Gift')")}
       ${tile('p', '💎', 'Telegram Premium', c.premium, "push(vList,'premium','Telegram Premium')")}
-      <div class="tile wide ${c.stars ? '' : 'off'}" onclick="${c.stars ? "push(vList,'stars','Telegram Stars')" : "toast('Hozircha mavjud emas')"}"><div class="ic">⭐</div><div><b>Telegram Stars</b><br><span class="small mut">${c.stars ? 'Mavjud' : 'Tez orada'}</span></div></div>
+      <div class="tile wide ${c.stars ? '' : 'off'}" onclick="${c.stars ? "push(vStars)" : "toast('Hozircha mavjud emas')"}"><div class="ic">⭐</div><div><b>Telegram Stars</b><br><span class="small mut">${c.stars ? 'Mavjud' : 'Tez orada'}</span></div></div>
     </div>`);
   } catch (e) { view(`<div class="empty">${esc(e.message)}</div>`); }
 }
-function vPlatforms() {
+async function vPlatforms() {
+  if (!S.home) S.home = await api('/home');
   const c = S.home.counts;
   view(`<h1>Buyurtmalar</h1>` + Object.entries(CAT).map(([k, [n, ic]]) =>
     `<div class="row" onclick="${c[k] ? `push(vList,'${k}','${n} xizmatlari')` : "toast('Hozircha mavjud emas')"}" style="${c[k] ? '' : 'opacity:.55'}"><div class="t">${ic} ${n} xizmatlari</div><div class="mut small">${c[k] ? c[k] + ' ta' : 'Tez orada'}</div></div>`).join(''));
@@ -166,6 +167,26 @@ function orderSheet(id) {
       await api('/orders', {product_id: id, link: $('#lnk').value, quantity: manual ? 1 : +$('#qty').value});
       toast('Buyurtma qabul qilindi ✅'); closeSheet(); refreshMe();
     } catch (e) { fail(e); } finally { $('#go').disabled = false; }
+  };
+}
+async function vStars() {
+  view(skel(3));
+  try { if (!S.home) S.home = await api('/home'); } catch (e) { return view(`<div class="empty">${esc(e.message)}</div>`); }
+  const cfg = S.home.stars;
+  view(`<h1>⭐ Telegram Stars</h1><div class="card"><label style="margin-top:0">Necha Stars kerak?</label>
+  <input id="sq" type="number" inputmode="numeric" placeholder="Masalan: 100">
+  <div class="chips" style="margin-top:10px">${[50, 100, 250, 500, 1000].filter(v => v >= cfg.min && v <= cfg.max).map(v => `<div class="chip" data-v="${v}">${v}</div>`).join('')}</div>
+  <label>Qabul qiluvchi Telegram username</label><input id="su" placeholder="@username" autocomplete="off">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 6px"><span class="mut">Narxi</span><b id="sp" style="color:var(--sun);font-size:22px">0 so'm</b></div>
+  <div class="small mut" style="margin-bottom:14px">1 Stars = ${money(cfg.price)} · ${cfg.min} dan ${cfg.max} gacha</div>
+  <button class="btn block" id="go">Buyurtma berish</button></div>`);
+  const upd = () => { $('#sp').textContent = money((+$('#sq').value || 0) * cfg.price); };
+  $('#sq').oninput = upd;
+  document.querySelectorAll('.chip[data-v]').forEach(c => c.onclick = () => { $('#sq').value = c.dataset.v; upd(); });
+  $('#go').onclick = async () => {
+    $('#go').disabled = true;
+    try { await api('/stars', {username: $('#su').value, quantity: +$('#sq').value}); toast('Buyurtma qabul qilindi ✅'); await refreshMe(); setTab('profile'); }
+    catch (e) { fail(e); } finally { $('#go').disabled = false; }
   };
 }
 async function vNumbers() {
@@ -264,7 +285,9 @@ function shareRef(l) { const u = 'https://t.me/share/url?url=' + encodeURICompon
 async function cancelNum(id) { try { await api(`/orders/${id}/cancel`, {}); toast('Bekor qilindi, pul qaytarildi'); loadOrders(); refreshMe().then(vProfileBal); } catch (e) { fail(e); } }
 function vProfileBal() {}
 
-setTab('home');
+const GO = new URLSearchParams(location.search).get('go');
+if (GO === 'topup') setTab('topup');
+else { setTab('home'); if (GO === 'order') push(vPlatforms); else if (GO === 'numbers') push(vNumbers); }
 </script>
 </body>
 </html>

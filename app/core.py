@@ -2,6 +2,7 @@
 import json
 import logging
 import math
+import re
 import time
 from fastapi import HTTPException
 from . import db, providers
@@ -83,11 +84,12 @@ def public_product(p):
 
 
 def number_markup() -> float:
+    """Raqamlar: provayder narxiga qo'shiladigan ustama (standart 10%)."""
     v = (db.get_setting("markup_number", "") or "").strip()
     try:
-        return float(v) if v != "" else fnum("markup", 20)
+        return float(v) if v != "" else 10.0
     except ValueError:
-        return fnum("markup", 20)
+        return 10.0
 
 
 def ls_sale(cost: int) -> int:
@@ -170,6 +172,7 @@ async def create_order(uid: int, product_id: int, link: str, qty: int):
         raise ApiError(400, "Havola yoki username kiriting")
     if p["category"] in MANUAL_CATS or p["provider"] == "manual":
         qty = 1
+        link = norm_username(link)
     if qty < p["min_qty"] or qty > p["max_qty"]:
         raise ApiError(400, f"Miqdor {p['min_qty']} dan {p['max_qty']} gacha bo'lishi kerak")
     price = total_price(p, qty)
@@ -241,6 +244,43 @@ async def _buy_locksmm(uid: int, service: str, country: str):
         if "Balans yetarli emas" in str(e) or "IP" in str(e):
             await notify_admins(f"⚠️ LockSMM xatosi: {e}")
         raise ApiError(502, "Raqam olinmadi. Pul balansingizga qaytarildi")
+    return db.one("SELECT * FROM orders WHERE id=?", (oid,))
+
+
+_USER_RE = re.compile(r"^@?[A-Za-z][A-Za-z0-9_]{3,31}$")
+
+
+def norm_username(s: str) -> str:
+    s = (s or "").strip()
+    if not _USER_RE.match(s):
+        raise ApiError(400, "To'g'ri Telegram @username kiriting")
+    return "@" + s.lstrip("@")
+
+
+def stars_config() -> dict:
+    return {"price": int(fnum("stars_price", 220)), "min": int(fnum("stars_min", 50)), "max": int(fnum("stars_max", 100000))}
+
+
+async def create_stars_order(uid: int, username: str, qty: int):
+    cfg = stars_config()
+    if cfg["price"] <= 0:
+        raise ApiError(503, "Stars hozircha sotuvda emas")
+    if qty < cfg["min"] or qty > cfg["max"]:
+        raise ApiError(400, f"Stars miqdori {cfg['min']} dan {cfg['max']} gacha bo'lishi kerak")
+    username = norm_username(username)
+    price = qty * cfg["price"]
+    cost = math.ceil(qty * fnum("stars_cost", 0))
+    with db.lock:
+        c = db.ex("UPDATE users SET balance=balance-? WHERE id=? AND balance>=?", (price, uid, price))
+        if c.rowcount == 0:
+            raise ApiError(402, "Balans yetarli emas. Hisobni to'ldiring")
+        oid = db.ex(
+            "INSERT INTO orders(user_id,product_name,category,provider,link,quantity,price,cost,status)"
+            " VALUES(?,?,'stars','manual',?,?,?,?, 'pending')",
+            (uid, f"{qty} Stars", username, qty, price, cost),
+        ).lastrowid
+        db.ex("INSERT INTO balance_log(user_id,delta,reason) VALUES(?,?,?)", (uid, -price, f"Stars #{oid}"))
+    await notify_admins(f"⭐ Yangi Stars buyurtma #{oid}: {qty} Stars → {username} ({money(price)})")
     return db.one("SELECT * FROM orders WHERE id=?", (oid,))
 
 

@@ -16,19 +16,37 @@ dp = Dispatcher()
 r = Router()
 dp.include_router(r)
 
-APP_URL = (config.PUBLIC_URL + "/app") if config.PUBLIC_URL else ""
+APP_URL = (config.PUBLIC_URL + "/app/") if config.PUBLIC_URL else ""
+
+T_ORDER = "📁 Buyurtma berish"
+T_NUMBER = "📞 Raqam olish"
+T_ORDERS = "📊 Buyurtmalar"
+T_ACCOUNT = "💵 Mening hisobim"
+T_REF = "🗣 Referal tizimi"
+T_TOPUP = "💰 Hisob to'ldirish"
+T_CONTACT = "☎️ Murojaat"
+T_GUIDE = "📚 Qo'llanma"
+
+
+def _btn(text: str, style: str, go: str | None = None) -> KeyboardButton:
+    """style: 'success' (yashil) yoki 'danger' (qizil). go — Mini App ichida ochiladigan bo'lim."""
+    kw = {"text": text, "style": style}
+    if go and APP_URL:
+        kw["web_app"] = WebAppInfo(url=f"{APP_URL}?go={go}")
+    return KeyboardButton(**kw)
 
 
 def main_kb() -> ReplyKeyboardMarkup:
-    rows = []
-    if APP_URL:
-        rows.append([KeyboardButton(text="🛍 Do'kon (Mini App)", web_app=WebAppInfo(url=APP_URL))])
-    rows += [
-        [KeyboardButton(text="💰 Balans"), KeyboardButton(text="📦 Buyurtmalarim")],
-        [KeyboardButton(text="👥 Referal"), KeyboardButton(text="🆔 Mening ID")],
-        [KeyboardButton(text="🆘 Yordam")],
-    ]
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+    g, d = "success", "danger"
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [_btn(T_ORDER, g, "order"), _btn(T_NUMBER, g, "numbers")],
+            [_btn(T_ORDERS, g), _btn(T_ACCOUNT, g)],
+            [_btn(T_REF, g), _btn(T_TOPUP, g, "topup")],
+            [_btn(T_CONTACT, d), _btn(T_GUIDE, d)],
+        ],
+        resize_keyboard=True,
+    )
 
 
 def ensure_user(m: Message):
@@ -54,42 +72,33 @@ async def start(m: Message):
     text = (
         f"Salom, <b>{html.escape(m.from_user.first_name or '')}</b>! 👋\n"
         "<b>Ismoil SMM Shop</b> — SMM xizmatlari, virtual raqamlar, Gift, Premium va Stars.\n\n"
-        "Do'konni ochish uchun pastdagi tugmani bosing."
+        "Kerakli bo'limni pastdagi tugmalardan tanlang."
     )
     if not APP_URL:
         text += "\n\n⚠️ Mini App manzili sozlanmagan (PUBLIC_URL)."
     await m.answer(text, reply_markup=main_kb())
 
 
-@r.message(F.text == "💰 Balans")
-async def balance(m: Message):
+@r.message(F.text.in_({T_ORDER, T_NUMBER, T_TOPUP}))
+async def need_app(m: Message):
+    # Mini App sozlangan bo'lsa bu tugmalar xabar yubormaydi; bu faqat zaxira.
+    await m.answer("Mini App manzili sozlanmagan. Admin PUBLIC_URL ni kiritishi kerak.")
+
+
+@r.message(F.text == T_ACCOUNT)
+async def account(m: Message):
     u = ensure_user(m)
-    if u:
-        await m.answer(f"💰 Balansingiz: <b>{core.money(u['balance'])}</b>\nHisobni Mini App → «Hisobni to'ldirish» bo'limida to'ldirasiz.")
-
-
-@r.message(F.text == "👥 Referal")
-async def referral(m: Message):
-    if not ensure_user(m):
+    if not u:
         return
-    bonus = int(core.fnum("ref_bonus", 100))
-    if bonus <= 0:
-        return await m.answer("Referal tizimi hozir o'chiq.")
-    me = await bot.get_me()
-    n = db.one("SELECT COUNT(*) n FROM users WHERE referred_by=?", (m.from_user.id,))["n"]
+    n = db.one("SELECT COUNT(*) n FROM orders WHERE user_id=?", (u["id"],))["n"]
     await m.answer(
-        f"👥 <b>Do'stlarni taklif qiling</b>\nHar bir yangi do'st uchun <b>{core.money(bonus)}</b> olasiz.\n"
-        f"Taklif qilinganlar: <b>{n}</b>\n\nSizning havolangiz:\nhttps://t.me/{me.username}?start=ref_{m.from_user.id}"
+        f"💵 <b>Mening hisobim</b>\n\n🆔 ID: <code>{u['id']}</code>\n👤 Ism: {html.escape(u['first_name'] or '')}\n"
+        f"🔗 Username: {('@' + u['username']) if u['username'] else '—'}\n"
+        f"💰 Balans: <b>{core.money(u['balance'])}</b>\n📦 Buyurtmalar: {n} ta"
     )
 
 
-@r.message(F.text == "🆔 Mening ID")
-async def my_id(m: Message):
-    if ensure_user(m):
-        await m.answer(f"🆔 Sizning ID: <code>{m.from_user.id}</code>")
-
-
-@r.message(F.text == "📦 Buyurtmalarim")
+@r.message(F.text == T_ORDERS)
 async def orders(m: Message):
     if not ensure_user(m):
         return
@@ -100,16 +109,47 @@ async def orders(m: Message):
         f"#{o['id']} · {html.escape(o['product_name'][:40])} · {core.money(o['price'])} · <b>{core.STATUS_UZ.get(o['status'], o['status'])}</b>"
         for o in rows
     ]
-    await m.answer("📦 <b>So'nggi buyurtmalar</b>\n\n" + "\n".join(lines))
+    await m.answer("📊 <b>So'nggi buyurtmalar</b>\n\n" + "\n".join(lines))
 
 
-@r.message(F.text == "🆘 Yordam")
-async def help_(m: Message):
+@r.message(F.text == T_REF)
+async def referral(m: Message):
+    if not ensure_user(m):
+        return
+    bonus = int(core.fnum("ref_bonus", 100))
+    if bonus <= 0:
+        return await m.answer("Referal tizimi hozir o'chiq.")
+    me = await bot.get_me()
+    n = db.one("SELECT COUNT(*) n FROM users WHERE referred_by=?", (m.from_user.id,))["n"]
+    await m.answer(
+        f"🗣 <b>Referal tizimi</b>\nHar bir yangi do'st uchun <b>{core.money(bonus)}</b> olasiz.\n"
+        f"Taklif qilinganlar: <b>{n}</b>\n\nSizning havolangiz:\nhttps://t.me/{me.username}?start=ref_{m.from_user.id}"
+    )
+
+
+@r.message(F.text == T_CONTACT)
+async def contact(m: Message):
     if not ensure_user(m):
         return
     sup = db.get_setting("support_username", config.SUPPORT_USERNAME).lstrip("@")
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Admin bilan bog'lanish", url=f"https://t.me/{sup}")]]) if sup else None
-    await m.answer("🆘 Savol yoki muammo bo'lsa, admin bilan bog'laning." if sup else "🆘 Yordam xizmati hozircha sozlanmagan.", reply_markup=kb)
+    if not sup:
+        return await m.answer("☎️ Murojaat xizmati hozircha sozlanmagan.")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Admin bilan bog'lanish", url=f"https://t.me/{sup}", style="danger")]])
+    await m.answer("☎️ Savol yoki muammo bo'lsa, admin bilan bog'laning.", reply_markup=kb)
+
+
+@r.message(F.text == T_GUIDE)
+async def guide(m: Message):
+    if not ensure_user(m):
+        return
+    await m.answer(
+        "📚 <b>Qo'llanma</b>\n\n"
+        "1️⃣ <b>Hisob to'ldirish</b> — summani kiriting, ko'rsatilgan kartaga o'tkazing va «To'lov qildim» ni bosing. Admin tasdiqlagach balansingiz to'ladi.\n\n"
+        "2️⃣ <b>Buyurtma berish</b> — platforma va xizmatni tanlang, havola va miqdorni kiriting.\n\n"
+        "3️⃣ <b>Raqam olish</b> — xizmat va davlatni tanlang. Kod «Buyurtmalar» bo'limida ko'rinadi.\n\n"
+        "4️⃣ <b>Stars, Premium, Gift</b> — Mini App asosiy bo'limida. @username kiriting, admin yetkazib beradi.\n\n"
+        "5️⃣ <b>Referal</b> — do'stlaringizni taklif qiling, har biri uchun bonus oling."
+    )
 
 
 @r.message(Command("admin"))

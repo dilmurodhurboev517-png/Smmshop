@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS api_log(
 );
 """
 
-DEFAULTS = {"markup": "20", "min_topup": "5000", "ref_bonus": "100"}
+DEFAULTS = {"markup": "20", "min_topup": "5000", "ref_bonus": "100", "markup_number": "10",
+            "stars_price": "220", "stars_min": "50", "stars_max": "100000"}
 
 
 def init():
@@ -98,6 +99,7 @@ def init():
             conn.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER")
         for k, v in DEFAULTS.items():
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+        conn.execute("UPDATE settings SET value='10' WHERE key='markup_number' AND (value IS NULL OR value='')")
 
 
 def q(sql, args=()):

@@ -142,8 +142,10 @@ async def home(u=Depends(auth)):
     for p in db.q("SELECT * FROM products WHERE active=1"):
         if core.available(p):
             counts[p["category"]] = counts.get(p["category"], 0) + 1
+    sc = core.stars_config()
+    counts["stars"] = 1 if sc["price"] > 0 else 0
     counts["number"] = 1 if (providers.locksmm.configured or (providers.fivesim.configured and core.fnum("rub_rate"))) else 0
-    return {"counts": counts}
+    return {"counts": counts, "stars": sc}
 
 
 @api.get("/catalog")
@@ -228,6 +230,16 @@ async def orders_list(u=Depends(auth)):
 async def orders_cancel(oid: int, u=Depends(auth)):
     await core.cancel_number(u["id"], oid)
     return {"ok": True}
+
+
+class StarsIn(BaseModel):
+    username: str = Field(max_length=40)
+    quantity: int
+
+
+@api.post("/stars")
+async def stars_order(b: StarsIn, u=Depends(auth)):
+    return order_view(await core.create_stars_order(u["id"], b.username, b.quantity))
 
 
 class PayIn(BaseModel):
@@ -528,7 +540,7 @@ async def smm_sync():
     return {"added": added, "updated": updated}
 
 
-SETTING_KEYS = ["markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "card_number", "card_owner", "support_username"]
+SETTING_KEYS = ["markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "card_number", "card_owner", "support_username"]
 
 
 @adm.get("/settings", dependencies=[Depends(admin_auth)])
@@ -540,7 +552,7 @@ async def settings_get():
 async def settings_set(body: dict):
     for k, v in body.items():
         if k in SETTING_KEYS:
-            if k in ("markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus"):
+            if k in ("markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost"):
                 try:
                     if float(v or 0) < 0:
                         raise ValueError
