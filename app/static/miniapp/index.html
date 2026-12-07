@@ -173,22 +173,25 @@ async function vNumbers() {
   try {
     const svcs = await api('/numbers/services');
     if (!svcs.length) return $('#svc').innerHTML = '<div class="empty">Hozircha mavjud emas</div>';
-    $('#svc').innerHTML = svcs.map(s => `<div class="chip" data-s="${s.id}">${esc(s.name)}</div>`).join('');
+    $('#svc').innerHTML = svcs.map(s => `<div class="chip" data-s="${esc(s.id)}">${esc(s.name)}</div>`).join('');
     const pick = async id => {
       document.querySelectorAll('#svc .chip').forEach(c => c.classList.toggle('on', c.dataset.s === id));
       $('#cl').innerHTML = skel(6);
       try {
         const cs = await api('/numbers/countries?service=' + id);
-        cs.forEach(c => S.items['n' + id + c.country + c.operator] = c);
-        $('#cl').innerHTML = cs.length ? cs.map(c => `<div class="row" onclick='buyNumber(${JSON.stringify(id)},${JSON.stringify(c.country)},${JSON.stringify(c.operator)},${c.price})'><div class="t">${esc(c.country)}<div class="small mut">${c.count} ta raqam</div></div><div class="p">${money(c.price)}</div></div>`).join('') : '<div class="empty">Hozircha raqam yo\'q</div>';
+        const typ = (svcs.find(s => s.id === id) || {}).type || '';
+        $('#cl').innerHTML = cs.length ? cs.map(c => `<div class="row" onclick='buyNumber(${JSON.stringify(id)},${JSON.stringify(c.country)},${JSON.stringify(c.operator)},${c.price},${JSON.stringify(typ)},${JSON.stringify(c.name || c.country)})'><div class="t">${esc(c.name || c.country)}${c.count != null ? `<div class="small mut">${c.count} ta raqam</div>` : ''}</div><div class="p">${money(c.price)}</div></div>`).join('') : '<div class="empty">Hozircha raqam yo\'q</div>';
       } catch (e) { $('#cl').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
     };
     document.querySelectorAll('#svc .chip').forEach(c => c.onclick = () => pick(c.dataset.s));
     pick(svcs[0].id);
   } catch (e) { $('#svc').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
-function buyNumber(service, country, operator, price) {
-  sheet(`<h2 style="margin-top:0">${esc(service)} · ${esc(country)}</h2><div class="mut">Raqam sotib olingach, kod Profil → Buyurtmalarim bo'limida ko'rinadi. Kod kelmasa, bekor qilib pulni qaytarib olasiz.</div>
+function buyNumber(service, country, operator, price, typ, cname) {
+  const note = typ === 'telegram'
+    ? "Diqqat: Telegram raqamini bekor qilib bo'lmaydi va pul qaytarilmaydi. Raqam bilan Telegramning rasmiy ilovasidan emas, norasmiy ilovadan (masalan Aka, Telegraph, Plus) kiring. Kod 120 daqiqa ichida Profil → Buyurtmalarim da ko'rinadi."
+    : "Raqam sotib olingach, kod Profil → Buyurtmalarim bo'limida ko'rinadi. SMS kelmasa, pul avtomatik qaytadi (2 daqiqadan so'ng o'zingiz ham bekor qilishingiz mumkin).";
+  sheet(`<h2 style="margin-top:0">${esc(cname || country)}</h2><div class="mut">${note}</div>
   <div style="display:flex;justify-content:space-between;margin:16px 0 12px"><span class="mut">Narx</span><b style="color:var(--sun);font-size:20px">${money(price)}</b></div><button class="btn block" id="go">Sotib olish</button>`);
   $('#go').onclick = async () => {
     $('#go').disabled = true;
@@ -231,6 +234,7 @@ async function vProfile() {
     <div class="card"><div style="display:flex;justify-content:space-between"><div><b style="font-size:17px">${esc(me.first_name)}</b><div class="mut small">${me.username ? '@' + esc(me.username) : 'username yo\'q'}</div></div><div style="text-align:right"><div class="mut small">ID</div><b onclick="copy('${me.id}')">${me.id}</b></div></div>
     <div style="margin-top:14px" class="mut small">Joriy balans</div><div style="font-size:26px;font-weight:800;color:var(--sun)">${money(me.balance)}</div></div>
     <div class="card"><label style="margin-top:0">Promokod</label><div style="display:flex;gap:8px"><input id="pc" placeholder="PROMOKOD" style="text-transform:uppercase"><button class="btn" id="pb">Kiritish</button></div></div>
+    ${me.ref_link && me.ref_bonus > 0 ? `<div class="card"><b>👥 Do'stlarni taklif qiling</b><div class="small mut" style="margin:6px 0 10px">Har bir yangi do'st uchun ${money(me.ref_bonus)} olasiz. Taklif qilinganlar: <b>${me.ref_count}</b></div><div class="small" style="word-break:break-all;margin-bottom:10px">${esc(me.ref_link)}</div><div style="display:flex;gap:8px"><button class="btn" onclick="copy('${esc(me.ref_link)}')">Nusxalash</button><button class="btn sec" onclick="shareRef('${esc(me.ref_link)}')">Ulashish</button></div></div>` : ''}
     ${me.support ? `<button class="btn sec block" style="margin-bottom:12px" onclick="tg?tg.openTelegramLink('https://t.me/${esc(me.support)}'):window.open('https://t.me/${esc(me.support)}')">🆘 Yordam xizmati</button>` : ''}
     ${me.ai ? `<div class="card"><label style="margin-top:0">AI yordamchi</label><div style="display:flex;gap:8px"><input id="aq" placeholder="Savol yozing"><button class="btn" id="ab">So'rash</button></div><div id="aa" class="small" style="margin-top:10px"></div></div>` : ''}
     <h2>Buyurtmalarim</h2><div id="ol">${skel(3)}</div>
@@ -248,14 +252,15 @@ async function loadOrders() {
     el.innerHTML = os.length ? os.map(o => {
       let extra = '';
       if (o.number) {
-        extra = `<div style="margin-top:8px"><b onclick="copy('${esc(o.number.phone)}')">${esc(o.number.phone || '')}</b> · ${o.number.code ? 'Kod: <b style="color:var(--ok)">' + esc(o.number.code) + '</b>' : '<span class="mut">kod kutilmoqda...</span>'}</div>`;
-        if (!o.number.code && o.status === 'processing') extra += `<button class="btn bad" style="margin-top:8px;padding:8px 14px" onclick="cancelNum(${o.id})">Bekor qilish</button>`;
+        extra = `<div style="margin-top:8px"><b onclick="copy('${esc(o.number.phone)}')">${esc(o.number.phone || '')}</b> · ${o.number.code ? 'Kod: <b style="color:var(--ok)">' + esc(o.number.code) + '</b>' + (o.number.password ? ' · Parol: <b>' + esc(o.number.password) + '</b>' : '') : '<span class="mut">kod kutilmoqda...</span>'}</div>`;
+        if (!o.number.code && o.status === 'processing' && o.number.type !== 'telegram') extra += `<button class="btn bad" style="margin-top:8px;padding:8px 14px" onclick="cancelNum(${o.id})">Bekor qilish</button>`;
       }
       return `<div class="card" style="padding:12px 14px"><div style="display:flex;justify-content:space-between;gap:10px"><b>#${o.id} · ${esc(o.name)}</b><span class="st ${o.status}">${esc(o.status_text)}</span></div>
       <div class="small mut" style="margin-top:4px">${o.category === 'number' ? '' : esc(o.link || '') + (o.quantity > 1 ? ' · ' + o.quantity + ' ta' : '') + ' · '}${money(o.price)}</div>${extra}</div>`;
     }).join('') : '<div class="empty">Hali buyurtmalar yo\'q</div>';
   } catch (e) {}
 }
+function shareRef(l) { const u = 'https://t.me/share/url?url=' + encodeURIComponent(l) + '&text=' + encodeURIComponent("Ismoil SMM Shop — SMM, raqam, Premium va Stars"); tg ? tg.openTelegramLink(u) : window.open(u); }
 async function cancelNum(id) { try { await api(`/orders/${id}/cancel`, {}); toast('Bekor qilindi, pul qaytarildi'); loadOrders(); refreshMe().then(vProfileBal); } catch (e) { fail(e); } }
 function vProfileBal() {}
 

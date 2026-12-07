@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users(
   first_name TEXT, username TEXT,
   balance INTEGER NOT NULL DEFAULT 0,
   banned INTEGER NOT NULL DEFAULT 0,
+  referred_by INTEGER,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS products(
@@ -86,12 +87,15 @@ CREATE TABLE IF NOT EXISTS api_log(
 );
 """
 
-DEFAULTS = {"markup": "20", "min_topup": "5000", "allow_manual": "0"}
+DEFAULTS = {"markup": "20", "min_topup": "5000", "ref_bonus": "100"}
 
 
 def init():
     with lock:
         conn.executescript(SCHEMA)
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
+        if "referred_by" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER")
         for k, v in DEFAULTS.items():
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
 

@@ -25,7 +25,8 @@ def main_kb() -> ReplyKeyboardMarkup:
         rows.append([KeyboardButton(text="🛍 Do'kon (Mini App)", web_app=WebAppInfo(url=APP_URL))])
     rows += [
         [KeyboardButton(text="💰 Balans"), KeyboardButton(text="📦 Buyurtmalarim")],
-        [KeyboardButton(text="🆔 Mening ID"), KeyboardButton(text="🆘 Yordam")],
+        [KeyboardButton(text="👥 Referal"), KeyboardButton(text="🆔 Mening ID")],
+        [KeyboardButton(text="🆘 Yordam")],
     ]
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
@@ -43,9 +44,13 @@ def ensure_user(m: Message):
 
 @r.message(CommandStart())
 async def start(m: Message):
+    existed = db.one("SELECT 1 x FROM users WHERE id=?", (m.from_user.id,))
     u = ensure_user(m)
     if not u:
         return await m.answer("Sizning hisobingiz bloklangan.")
+    parts = (m.text or "").split(maxsplit=1)
+    if not existed and len(parts) > 1 and parts[1].startswith("ref_") and parts[1][4:].isdigit():
+        await core.apply_referral(m.from_user.id, int(parts[1][4:]))
     text = (
         f"Salom, <b>{html.escape(m.from_user.first_name or '')}</b>! 👋\n"
         "<b>Ismoil SMM Shop</b> — SMM xizmatlari, virtual raqamlar, Gift, Premium va Stars.\n\n"
@@ -61,6 +66,21 @@ async def balance(m: Message):
     u = ensure_user(m)
     if u:
         await m.answer(f"💰 Balansingiz: <b>{core.money(u['balance'])}</b>\nHisobni Mini App → «Hisobni to'ldirish» bo'limida to'ldirasiz.")
+
+
+@r.message(F.text == "👥 Referal")
+async def referral(m: Message):
+    if not ensure_user(m):
+        return
+    bonus = int(core.fnum("ref_bonus", 100))
+    if bonus <= 0:
+        return await m.answer("Referal tizimi hozir o'chiq.")
+    me = await bot.get_me()
+    n = db.one("SELECT COUNT(*) n FROM users WHERE referred_by=?", (m.from_user.id,))["n"]
+    await m.answer(
+        f"👥 <b>Do'stlarni taklif qiling</b>\nHar bir yangi do'st uchun <b>{core.money(bonus)}</b> olasiz.\n"
+        f"Taklif qilinganlar: <b>{n}</b>\n\nSizning havolangiz:\nhttps://t.me/{me.username}?start=ref_{m.from_user.id}"
+    )
 
 
 @r.message(F.text == "🆔 Mening ID")

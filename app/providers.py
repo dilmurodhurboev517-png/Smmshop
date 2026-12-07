@@ -4,7 +4,9 @@ from . import config, db
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, msg, data=None):
+        super().__init__(msg)
+        self.data = data or {}
 
 
 def log_api(name: str, ok: bool, detail=""):
@@ -113,5 +115,63 @@ class FiveSim:
         return await self.get("/user/profile")
 
 
+class LockSMM:
+    """locksmm.uz — virtual raqamlar (Telegram + boshqa tarmoqlar). Narxlar so'mda."""
+
+    @property
+    def configured(self) -> bool:
+        return bool(config.LOCKSMM_API_KEY)
+
+    async def call(self, action, **params):
+        if not self.configured:
+            raise ProviderError("LockSMM API ulanmagan")
+        try:
+            async with httpx.AsyncClient(timeout=65) as c:
+                r = await c.post(config.LOCKSMM_API_URL, data={"key": config.LOCKSMM_API_KEY, "action": action, **params})
+            data = r.json()
+        except Exception as e:
+            log_api("locksmm", False, e)
+            raise ProviderError("LockSMM bilan aloqa xatosi")
+        if not isinstance(data, dict):
+            raise ProviderError("LockSMM noto'g'ri javob qaytardi")
+        if data.get("status") != "ok":
+            msg = str(data.get("error") or "Noma'lum xato")
+            # "SMS kodi hali kelmadi" — oddiy holat, xato sifatida yozmaymiz
+            if "hali kelmadi" not in msg:
+                log_api("locksmm", False, f"{action}: {msg}")
+            raise ProviderError(msg, data)
+        log_api("locksmm", True, action)
+        return data
+
+    async def networks(self):
+        return (await self.call("networks")).get("networks", [])
+
+    async def listing(self, network: str, ntype: str):
+        d = await (self.call("countries") if ntype == "telegram" else self.call("prices", network=network))
+        out = []
+        for c in d.get("countries", []):
+            try:
+                out.append({"code": str(c["code"]), "name": c.get("name") or str(c["code"]),
+                            "price": int(c["price"]), "count": c.get("count")})
+            except (KeyError, ValueError, TypeError):
+                continue
+        return out
+
+    async def buy(self, network: str, ntype: str, code: str, max_price: int):
+        if ntype == "telegram":
+            return await self.call("getnum", code=code, max_price=max_price)
+        return await self.call("buy", network=network, code=code, max_price=max_price)
+
+    async def status(self, oid):
+        return await self.call("status", id=oid)
+
+    async def cancel(self, oid):
+        return await self.call("cancel", id=oid)
+
+    async def balance(self):
+        return await self.call("balance")
+
+
 smm = SMM()
 fivesim = FiveSim()
+locksmm = LockSMM()

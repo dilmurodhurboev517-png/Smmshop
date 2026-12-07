@@ -110,6 +110,18 @@ def order_view(o):
     }
 
 
+_bot_un = {"v": None}
+
+
+async def bot_username():
+    if not _bot_un["v"] and botapp.bot:
+        try:
+            _bot_un["v"] = (await botapp.bot.get_me()).username
+        except Exception:
+            pass
+    return _bot_un["v"]
+
+
 @api.get("/me")
 async def me(u=Depends(auth)):
     cnt = db.one("SELECT COUNT(*) n FROM orders WHERE user_id=?", (u["id"],))["n"]
@@ -118,6 +130,9 @@ async def me(u=Depends(auth)):
         "id": u["id"], "first_name": u["first_name"], "username": u["username"], "balance": u["balance"],
         "orders": cnt, "support": sup, "ai": bool(config.ANTHROPIC_API_KEY),
         "min_topup": int(core.fnum("min_topup", 5000)),
+        "ref_link": (f"https://t.me/{un}?start=ref_{u['id']}" if (un := await bot_username()) else ""),
+        "ref_count": db.one("SELECT COUNT(*) n FROM users WHERE referred_by=?", (u["id"],))["n"],
+        "ref_bonus": int(core.fnum("ref_bonus", 100)),
     }
 
 
@@ -127,7 +142,7 @@ async def home(u=Depends(auth)):
     for p in db.q("SELECT * FROM products WHERE active=1"):
         if core.available(p):
             counts[p["category"]] = counts.get(p["category"], 0) + 1
-    counts["number"] = 1 if providers.fivesim.configured and core.fnum("rub_rate") else 0
+    counts["number"] = 1 if (providers.locksmm.configured or (providers.fivesim.configured and core.fnum("rub_rate"))) else 0
     return {"counts": counts}
 
 
@@ -144,6 +159,11 @@ _num_cache: dict[str, tuple[float, list]] = {}
 
 @api.get("/numbers/services")
 async def number_services(u=Depends(auth)):
+    if providers.locksmm.configured:
+        try:
+            return [{"id": n["code"], "name": n.get("name", n["code"]), "type": n.get("type", "sms")} for n in await core.ls_networks()]
+        except providers.ProviderError:
+            raise ApiError(502, "Raqamlar xizmati javob bermadi")
     if not providers.fivesim.configured or not core.fnum("rub_rate"):
         return []
     return [{"id": i, "name": n} for i, n in NUMBER_SERVICES]
@@ -151,6 +171,14 @@ async def number_services(u=Depends(auth)):
 
 @api.get("/numbers/countries")
 async def number_countries(service: str, u=Depends(auth)):
+    if providers.locksmm.configured:
+        try:
+            rows = await core.ls_listing(service)
+        except providers.ProviderError:
+            raise ApiError(502, "Raqamlar xizmati javob bermadi")
+        out = [{"country": r_["code"], "name": r_["name"], "operator": "", "price": core.ls_sale(r_["price"]), "count": r_["count"]}
+               for r_ in rows if r_["count"] != 0]
+        return sorted(out, key=lambda x: x["price"])[:120]
     if service not in dict(NUMBER_SERVICES):
         raise ApiError(400, "Noto'g'ri xizmat")
     if not providers.fivesim.configured:
@@ -172,7 +200,7 @@ async def number_countries(service: str, u=Depends(auth)):
 class NumBuy(BaseModel):
     service: str
     country: str
-    operator: str
+    operator: str = ""
 
 
 @api.post("/numbers/buy")
@@ -500,7 +528,7 @@ async def smm_sync():
     return {"added": added, "updated": updated}
 
 
-SETTING_KEYS = ["markup", "usd_rate", "rub_rate", "min_topup", "allow_manual", "card_number", "card_owner", "support_username"]
+SETTING_KEYS = ["markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "card_number", "card_owner", "support_username"]
 
 
 @adm.get("/settings", dependencies=[Depends(admin_auth)])
@@ -512,7 +540,7 @@ async def settings_get():
 async def settings_set(body: dict):
     for k, v in body.items():
         if k in SETTING_KEYS:
-            if k in ("markup", "usd_rate", "rub_rate", "min_topup"):
+            if k in ("markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus"):
                 try:
                     if float(v or 0) < 0:
                         raise ValueError
@@ -625,6 +653,13 @@ async def api_status():
             out["fivesim"].update(ok=True, detail=f"Balans: {pr.get('balance')}")
         except providers.ProviderError as e:
             out["fivesim"]["detail"] = str(e)
+    out["locksmm"] = {"configured": providers.locksmm.configured, "ok": False, "detail": ""}
+    if providers.locksmm.configured:
+        try:
+            lb = await providers.locksmm.balance()
+            out["locksmm"].update(ok=True, detail=f"Balans: {lb.get('balance')} so'm")
+        except providers.ProviderError as e:
+            out["locksmm"]["detail"] = str(e)
     out["claude"] = {"configured": bool(config.ANTHROPIC_API_KEY), "ok": bool(config.ANTHROPIC_API_KEY), "detail": config.CLAUDE_MODEL}
     out["card"] = {"configured": bool(db.get_setting("card_number")), "ok": bool(db.get_setting("card_number")), "detail": ""}
     out["rates"] = {"usd_rate": core.fnum("usd_rate"), "rub_rate": core.fnum("rub_rate")}

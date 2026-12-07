@@ -2,6 +2,7 @@
 import json
 import logging
 import math
+import time
 from fastapi import HTTPException
 from . import db, providers
 
@@ -41,7 +42,7 @@ def provider_ok(name: str) -> bool:
     if name == "fivesim":
         return providers.fivesim.configured
     if name == "manual":
-        return db.get_setting("allow_manual", "0") == "1"
+        return True  # Gift/Premium/Stars: admin o'zi yetkazib beradi
     return False
 
 
@@ -79,6 +80,41 @@ def public_product(p):
         "unit_qty": p["unit_qty"], "min": p["min_qty"], "max": p["max_qty"],
         "description": p.get("description") or "",
     }
+
+
+def number_markup() -> float:
+    v = (db.get_setting("markup_number", "") or "").strip()
+    try:
+        return float(v) if v != "" else fnum("markup", 20)
+    except ValueError:
+        return fnum("markup", 20)
+
+
+def ls_sale(cost: int) -> int:
+    return math.ceil(cost * (1 + number_markup() / 100))
+
+
+_cache: dict = {}
+
+
+async def _cached(key, ttl, fn):
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    val = await fn()
+    _cache[key] = (time.time(), val)
+    return val
+
+
+async def ls_networks():
+    return await _cached("ls_nets", 300, providers.locksmm.networks)
+
+
+async def ls_listing(service: str):
+    nets = {n["code"]: n for n in await ls_networks()}
+    if service not in nets:
+        raise ApiError(400, "Noto'g'ri xizmat")
+    return await _cached("ls_" + service, 45, lambda: providers.locksmm.listing(service, nets[service].get("type", "sms")))
 
 
 def number_price(cost_rub: float):
@@ -161,7 +197,56 @@ async def create_order(uid: int, product_id: int, link: str, qty: int):
     return db.one("SELECT * FROM orders WHERE id=?", (oid,))
 
 
-async def buy_number(uid: int, service: str, country: str, operator: str):
+async def _buy_locksmm(uid: int, service: str, country: str):
+    nets = {n["code"]: n for n in await ls_networks()}
+    net = nets.get(service)
+    if not net:
+        raise ApiError(404, "Bu xizmat hozir sotuvda emas")
+    ntype = net.get("type", "sms")
+    try:
+        rows = await providers.locksmm.listing(service, ntype)   # yangi narx, keshsiz
+    except providers.ProviderError:
+        raise ApiError(502, "Raqamlar xizmati javob bermadi")
+    row = next((r for r in rows if r["code"] == country and r["count"] != 0), None)
+    if not row:
+        raise ApiError(404, "Bu raqam hozir mavjud emas")
+    price = ls_sale(row["price"])
+    with db.lock:
+        c = db.ex("UPDATE users SET balance=balance-? WHERE id=? AND balance>=?", (price, uid, price))
+        if c.rowcount == 0:
+            raise ApiError(402, "Balans yetarli emas. Hisobni to'ldiring")
+        oid = db.ex(
+            "INSERT INTO orders(user_id,product_name,category,provider,link,quantity,price,cost,status)"
+            " VALUES(?,?,'number','locksmm',?,1,?,?, 'pending')",
+            (uid, f"{net.get('name', service)} · {row['name']}", f"{service}/{country}", price, row["price"]),
+        ).lastrowid
+        db.ex("INSERT INTO balance_log(user_id,delta,reason) VALUES(?,?,?)", (uid, -price, f"Raqam #{oid}"))
+    try:
+        res = await providers.locksmm.buy(service, ntype, country, row["price"])
+        db.ex(
+            "UPDATE orders SET provider_order_id=?, status='processing', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (str(res["id"]), json.dumps({"phone": res.get("phone"), "code": None, "type": ntype}), oid),
+        )
+    except providers.ProviderError as e:
+        d = e.data or {}
+        if d.get("pending"):
+            # Javob kechikdi: pul provayderda zaxirada. QAYTA YUBORMAYMIZ, qaytarmaymiz — admin kuzatadi.
+            if d.get("id"):
+                db.ex("UPDATE orders SET provider_order_id=?, status='processing', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                      (str(d["id"]), json.dumps({"phone": d.get("phone"), "code": None, "type": ntype}), oid))
+            await notify_admins(f"⚠️ Raqam buyurtmasi #{oid} 'pending' holatida (LockSMM javobi kechikdi). Tekshiring.")
+            raise ApiError(202, "Buyurtma tekshirilmoqda. Natija Profil → Buyurtmalarim da ko'rinadi, qayta bosmang")
+        db.ex("UPDATE orders SET status='error', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps({"error": str(e)[:150]}), oid))
+        refund_order(oid)
+        if "Balans yetarli emas" in str(e) or "IP" in str(e):
+            await notify_admins(f"⚠️ LockSMM xatosi: {e}")
+        raise ApiError(502, "Raqam olinmadi. Pul balansingizga qaytarildi")
+    return db.one("SELECT * FROM orders WHERE id=?", (oid,))
+
+
+async def buy_number(uid: int, service: str, country: str, operator: str = ""):
+    if providers.locksmm.configured:
+        return await _buy_locksmm(uid, service, country)
     if not providers.fivesim.configured:
         raise ApiError(503, "Raqamlar xizmati ulanmagan")
     try:
@@ -208,10 +293,21 @@ async def cancel_number(uid: int, oid: int):
     res = json.loads(o["result"] or "{}")
     if res.get("code"):
         raise ApiError(400, "Kod allaqachon kelgan")
-    try:
-        await providers.fivesim.cancel(o["provider_order_id"])
-    except providers.ProviderError:
-        raise ApiError(502, "Bekor qilib bo'lmadi, birozdan so'ng urinib ko'ring")
+    if o["provider"] == "locksmm":
+        if res.get("type") == "telegram":
+            raise ApiError(400, "Telegram raqamini bekor qilib bo'lmaydi")
+        try:
+            await providers.locksmm.cancel(o["provider_order_id"])
+        except providers.ProviderError as e:
+            w = (e.data or {}).get("wait")
+            if w:
+                raise ApiError(400, f"Bekor qilish uchun yana {w} soniya kuting")
+            raise ApiError(502, "Bekor qilib bo'lmadi, birozdan so'ng urinib ko'ring")
+    else:
+        try:
+            await providers.fivesim.cancel(o["provider_order_id"])
+        except providers.ProviderError:
+            raise ApiError(502, "Bekor qilib bo'lmadi, birozdan so'ng urinib ko'ring")
     db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
     refund_order(oid)
 
@@ -236,6 +332,23 @@ async def sync_one(o):
             await notify(o["user_id"], f"⚠️ Buyurtma #{oid} qisman bajarildi. {money(amt)} qaytarildi.")
         elif s in ("in progress", "processing", "pending") and o["status"] != "processing":
             db.ex("UPDATE orders SET status='processing', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
+    elif o["provider"] == "locksmm":
+        st = await providers.locksmm.status(o["provider_order_id"])
+        state = st.get("state")
+        data = json.loads(o["result"] or "{}")
+        if state == "received" and st.get("sms"):
+            data["code"] = st["sms"]
+            if st.get("password"):
+                data["password"] = st["password"]
+            db.ex("UPDATE orders SET status='completed', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps(data), oid))
+            await notify(o["user_id"], f"📩 Raqam #{oid} uchun kod keldi: {data['code']}")
+        elif state in ("canceled", "expired"):
+            db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
+            if data.get("type") == "telegram":
+                await notify(o["user_id"], f"❌ Raqam #{oid} muddati tugadi (kod olinmadi). Telegram raqamlari uchun pul qaytarilmaydi.")
+            else:
+                amt = refund_order(oid)
+                await notify(o["user_id"], f"❌ Raqam #{oid} bekor bo'ldi. {money(amt)} qaytarildi.")
     elif o["provider"] == "fivesim":
         res = await providers.fivesim.check(o["provider_order_id"])
         sms = res.get("sms") or []
@@ -258,7 +371,7 @@ async def sync_one(o):
 async def sync_orders():
     rows = db.q(
         "SELECT * FROM orders WHERE status IN ('pending','processing') AND provider_order_id IS NOT NULL"
-        " AND provider IN ('smm','fivesim') ORDER BY id LIMIT 200"
+        " AND provider IN ('smm','fivesim','locksmm') ORDER BY id LIMIT 200"
     )
     for o in rows:
         try:
@@ -319,6 +432,23 @@ def redeem_promo(uid: int, code: str) -> int:
         db.ex("UPDATE promocodes SET used=used+1 WHERE id=?", (p["id"],))
         adjust_balance(uid, p["bonus"], f"Promokod {code}")
         return p["bonus"]
+
+
+async def apply_referral(uid: int, ref_id: int):
+    """Yangi foydalanuvchi referal havola orqali kirsa, taklif qilgan odamga bonus beradi (1 marta)."""
+    bonus = int(fnum("ref_bonus", 100))
+    if bonus <= 0 or ref_id == uid:
+        return None
+    with db.lock:
+        ref = db.one("SELECT id, banned FROM users WHERE id=?", (ref_id,))
+        if not ref or ref["banned"]:
+            return None
+        c = db.ex("UPDATE users SET referred_by=? WHERE id=? AND referred_by IS NULL", (ref_id, uid))
+        if c.rowcount == 0:
+            return None
+        adjust_balance(ref_id, bonus, f"Referal: {uid}")
+    await notify(ref_id, f"👥 Sizning havolangiz orqali yangi do'st keldi! Balansingizga {money(bonus)} qo'shildi.")
+    return ref_id
 
 
 async def approve_payment(pid: int):
