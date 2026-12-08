@@ -33,6 +33,8 @@ T_REF = "🗣 Referal tizimi"
 T_TOPUP = "💰 Hisob to'ldirish"
 T_CONTACT = "☎️ Murojaat"
 T_GUIDE = "📚 Qo'llanma"
+T_RATING = "🏆 Reyting"
+T_REVIEWS = "⭐ Izohlar"
 T_ADMIN = "⚙️ Boshqaruv"
 
 PAGE = 8
@@ -82,6 +84,7 @@ def main_kb(admin: bool = False) -> ReplyKeyboardMarkup:
         [_btn(T_ORDER, g), _btn(T_NUMBER, g)],
         [_btn(T_ORDERS, g), _btn(T_ACCOUNT, g)],
         [_btn(T_REF, g), _btn(T_TOPUP, g)],
+        [_btn(T_RATING, g), _btn(T_REVIEWS, g)],
         [_btn(T_CONTACT, d), _btn(T_GUIDE, d)],
     ]
     if admin:
@@ -95,6 +98,34 @@ def pay_kb(pid: int):
 
 def order_kb(oid: int):
     return ikb([[B("✅ Bajarildi", f"adm:oc:{oid}", "success"), B("❌ Bekor (pul qaytadi)", f"adm:ox:{oid}", "danger")]])
+
+
+def rate_kb(oid: int):
+    return ikb([[B(f"{n}⭐", f"rv:s:{oid}:{n}") for n in range(1, 6)]])
+
+
+def review_admin_kb(rid: int):
+    return ikb([[B("🗑 Yashirish", f"adm:rvh:{rid}", "danger")]])
+
+
+def ticket_kb(tid: int):
+    return ikb([[B("✍️ Javob berish", f"adm:rp:{tid}", "success"), B("✅ Yopish", f"adm:tc:{tid}")]])
+
+
+def ticket_text(t) -> str:
+    u = db.one("SELECT * FROM users WHERE id=?", (t["user_id"],)) or {}
+    return (f"🆘 <b>Murojaat #{t['id']}</b>\n👤 {esc(u.get('first_name'))} (@{esc(u.get('username') or '-')}) · ID <code>{t['user_id']}</code>\n"
+            f"💰 Balans: {core.money(u.get('balance', 0))}\n\n{esc(t['text'])}")
+
+
+async def send_ticket(chat_id: int, t):
+    kb = ticket_kb(t["id"])
+    cap = ticket_text(t)
+    if t.get("photo"):
+        if len(cap) <= 1024:
+            return await bot.send_photo(chat_id, t["photo"], caption=cap, reply_markup=kb)
+        await bot.send_photo(chat_id, t["photo"])
+    await bot.send_message(chat_id, cap, reply_markup=kb)
 
 
 CANCEL = ikb([[B("❌ Bekor qilish", "o:n", "danger")]])
@@ -238,6 +269,14 @@ class PromoF(StatesGroup):
     code = State()
 
 
+class Support(StatesGroup):
+    msg = State()
+
+
+class ReviewF(StatesGroup):
+    comment = State()
+
+
 class AdminS(StatesGroup):
     user = State()
     bal = State()
@@ -247,6 +286,7 @@ class AdminS(StatesGroup):
     price = State()
     pname = State()
     pprice = State()
+    reply = State()
 
 
 # ---------------- start va asosiy menyu ----------------
@@ -408,10 +448,36 @@ async def h_contact(m: Message, state: FSMContext):
     if not ensure_user(m):
         return
     sup = db.get_setting("support_username", config.SUPPORT_USERNAME).lstrip("@")
-    if not sup:
-        return await m.answer("☎️ Murojaat xizmati hozircha sozlanmagan.")
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Admin bilan bog'lanish", url=f"https://t.me/{sup}")]])
-    await m.answer("☎️ Savol yoki muammo bo'lsa, admin bilan bog'laning.", reply_markup=kb)
+    rows = [[B("✍️ Xabar yozish", "sp:w", "success")]]
+    if sup:
+        rows.append([InlineKeyboardButton(text="👤 Admin bilan to'g'ridan-to'g'ri yozish", url=f"https://t.me/{sup}")])
+    await m.answer(
+        "☎️ <b>Murojaat</b>\n\nMuammo yoki savolingizni shu yerga yozing — admin javobini botning o'zida yuboradi. "
+        "Skrinshot (rasm) ham yuborishingiz mumkin.", reply_markup=ikb(rows))
+
+
+@r.callback_query(F.data == "sp:w")
+async def support_start(cb: CallbackQuery, state: FSMContext):
+    if not ensure_from(cb.from_user):
+        return await cb.answer("Hisobingiz bloklangan", show_alert=True)
+    await cb.answer()
+    await state.clear()
+    await state.set_state(Support.msg)
+    await cb.message.answer("✍️ Muammoingizni yozing (rasm ham yuborsangiz bo'ladi):", reply_markup=CANCEL)
+
+
+@r.message(Support.msg, F.text | F.photo)
+async def support_msg(m: Message, state: FSMContext):
+    text = (m.text or m.caption or "").strip()
+    photo = m.photo[-1].file_id if m.photo else None
+    try:
+        tid = core.create_ticket(m.from_user.id, text, photo)
+    except core.ApiError as e:
+        await state.clear()
+        return await m.answer(f"❌ {esc(e.detail)}")
+    await state.clear()
+    await core.notify_admins_ticket(tid)
+    await m.answer(f"✅ Murojaatingiz qabul qilindi (#{tid}). Admin javobi shu yerga keladi.")
 
 
 @r.message(F.text == T_GUIDE)
@@ -427,6 +493,107 @@ async def h_guide(m: Message, state: FSMContext):
         "4️⃣ <b>Stars, Premium, Gift</b> — «Buyurtma berish» ichida. @username yuboring, admin yetkazib beradi.\n\n"
         "5️⃣ <b>Referal</b> — do'stlaringizni taklif qiling, har biri uchun bonus oling."
     )
+
+
+def rating_view(period: str, uid: int):
+    top = core.leaderboard(period, 10)
+    medals = ["🥇", "🥈", "🥉"]
+    lines = [f"{medals[i] if i < 3 else str(i + 1) + '.'} <b>{esc(x['name'])}</b> — {core.money(x['spent'])} · {x['orders']} ta"
+             for i, x in enumerate(top)]
+    text = "🏆 <b>Reyting — top xaridorlar</b> " + ("(shu oy)" if period == "month" else "(hammasi)") + "\n\n"
+    text += "\n".join(lines) if lines else "Hozircha reyting bo'sh. Birinchi bo'ling!"
+    me = core.user_rank(uid, period)
+    if me:
+        text += f"\n\n📍 Sizning o'rningiz: <b>{me['rank']}</b> · {core.money(me['spent'])}"
+    kb = ikb([[B("📅 Shu oy" + (" ✅" if period == "month" else ""), "rt:m"), B("🌐 Hammasi" + (" ✅" if period == "all" else ""), "rt:a")]])
+    return text, kb
+
+
+def reviews_view(page: int):
+    per = 5
+    s = core.reviews_summary()
+    if not s["count"]:
+        return "⭐ <b>Izohlar</b>\n\nHozircha izohlar yo'q. Birinchi bo'lib xarid qiling va izoh qoldiring!", None
+    pages = (s["count"] + per - 1) // per
+    page = max(0, min(page, pages - 1))
+    items = core.list_reviews(per, page * per)
+    text = f"⭐ <b>Izohlar</b>\nO'rtacha baho: <b>{s['avg']}</b> / 5 · {s['count']} ta izoh\n"
+    for it in items:
+        text += f"\n{'⭐' * it['rating']} <b>{esc(it['name'])}</b> · {esc(it['product'])}\n"
+        if it["comment"]:
+            text += f"💬 {esc(it['comment'])}\n"
+    nav = []
+    if page > 0:
+        nav.append(B("◀️", f"rv:l:{page - 1}"))
+    nav.append(B(f"{page + 1}/{pages}", "x"))
+    if page < pages - 1:
+        nav.append(B("▶️", f"rv:l:{page + 1}"))
+    return text, ikb([nav])
+
+
+@r.message(F.text == T_RATING)
+async def h_rating(m: Message, state: FSMContext):
+    await state.clear()
+    if ensure_user(m):
+        text, kb = rating_view("all", m.from_user.id)
+        await m.answer(text, reply_markup=kb)
+
+
+@r.message(F.text == T_REVIEWS)
+async def h_reviews(m: Message, state: FSMContext):
+    await state.clear()
+    if ensure_user(m):
+        text, kb = reviews_view(0)
+        await m.answer(text, reply_markup=kb)
+
+
+@r.callback_query(F.data.startswith("rt:"))
+async def rating_cb(cb: CallbackQuery):
+    await cb.answer()
+    text, kb = rating_view("month" if cb.data == "rt:m" else "all", cb.from_user.id)
+    await show(cb, text, kb)
+
+
+async def finish_review(target, uid: int, state: FSMContext, comment: str):
+    d = await state.get_data()
+    await state.clear()
+    try:
+        rid = core.create_review(uid, d["oid"], d["rating"], comment)
+    except core.ApiError as e:
+        return await target.answer(f"❌ {esc(e.detail)}")
+    await core.notify_admins_review(rid)
+    await target.answer("🙏 Rahmat! Fikringiz qabul qilindi." + ("" if comment else ""))
+
+
+@r.callback_query(F.data.startswith("rv:"))
+async def review_cb(cb: CallbackQuery, state: FSMContext):
+    if not ensure_from(cb.from_user):
+        return await cb.answer("Hisobingiz bloklangan", show_alert=True)
+    await cb.answer()
+    p = cb.data.split(":")
+    if p[1] == "l":
+        text, kb = reviews_view(int(p[2]))
+        return await show(cb, text, kb)
+    if p[1] == "s":
+        oid, rating = int(p[2]), int(p[3])
+        if not core.can_review(cb.from_user.id, oid):
+            return await show(cb, "Bu buyurtmaga izoh qoldirib bo'lmaydi yoki allaqachon qoldirilgan.", None)
+        await state.clear()
+        await state.set_state(ReviewF.comment)
+        await state.update_data(oid=oid, rating=rating)
+        return await show(cb, f"{'⭐' * rating} Rahmat! Izoh yozmoqchimisiz? Matnni yuboring yoki o'tkazib yuboring.",
+                          ikb([[B("⏭ O'tkazib yuborish", "rv:skip")]]))
+    if p[1] == "skip":
+        d = await state.get_data()
+        if "oid" not in d:
+            return await show(cb, "Eskirgan.", None)
+        await finish_review(cb.message, cb.from_user.id, state, "")
+        return await show(cb, "✅ Baho saqlandi.", None)
+
+
+@r.message(ReviewF.comment, F.text)
+async def review_comment(m: Message, state: FSMContext):
+    await finish_review(m, m.from_user.id, state, m.text or "")
 
 
 @r.message(F.text == T_ADMIN)
@@ -812,6 +979,7 @@ def admin_kb():
         [B("📦 Buyurtmalar", "adm:ords"), B("👤 Foydalanuvchi", "adm:user")],
         [B("📣 Xabar yuborish", "adm:bc"), B("🎁 Promokod", "adm:promo")],
         [B("🛒 Mahsulotlar", "adm:prod"), B("⚙️ Sozlamalar", "adm:set")],
+        [B("🆘 Murojaatlar", "adm:tk"), B("⭐ Izohlar", "adm:rv")],
         [B("🔗 API holati", "adm:api")],
     ]
     if config.PUBLIC_URL:
@@ -1019,8 +1187,46 @@ async def adm_dispatch(cb: CallbackQuery, state: FSMContext, data: str):
         await state.set_state(AdminS.pname)
         await state.update_data(cat=p[2])
         return await cb.message.answer(f"{CAT_TITLE.get(p[2], p[2])}: yangi mahsulot nomini yuboring (masalan «Telegram Premium 3 oy»):", reply_markup=BACK_ADM)
+    if act == "rv":
+        rows = db.q("SELECT r.*, o.product_name, u.first_name FROM reviews r JOIN orders o ON o.id=r.order_id JOIN users u ON u.id=r.user_id WHERE r.hidden=0 ORDER BY r.id DESC LIMIT 8")
+        s = core.reviews_summary()
+        await show(cb, f"⭐ Izohlar: <b>{s['count']}</b> ta · o'rtacha <b>{s['avg']}</b>", BACK_ADM)
+        for x in rows:
+            await cb.message.answer(f"{'⭐' * x['rating']} #{x['id']} · {esc(x['first_name'])} (ID {x['user_id']})\n{esc(x['product_name'])}" + (f"\n\n{esc(x['comment'])}" if x["comment"] else ""),
+                                    reply_markup=review_admin_kb(x["id"]))
+        return
+    if act == "rvh":
+        db.ex("UPDATE reviews SET hidden=1 WHERE id=?", (int(p[2]),))
+        return await append_note(cb, "🗑 <b>Yashirildi</b>")
+    if act == "tk":
+        rows = db.q("SELECT * FROM tickets WHERE status='open' ORDER BY id LIMIT 8")
+        await show(cb, f"🆘 Javob kutayotgan murojaatlar: <b>{len(rows)}</b> ta", BACK_ADM)
+        for t in rows:
+            await send_ticket(cb.from_user.id, t)
+        return
+    if act == "rp":
+        await state.clear()
+        await state.set_state(AdminS.reply)
+        await state.update_data(tid=int(p[2]))
+        return await cb.message.answer(f"✍️ Murojaat #{p[2]} uchun javobni yozing (mijozga botdan yuboriladi):", reply_markup=BACK_ADM)
+    if act == "tc":
+        db.ex("UPDATE tickets SET status='closed' WHERE id=?", (int(p[2]),))
+        return await append_note(cb, "✅ <b>Yopildi</b>")
     if act == "api":
         return await show(cb, await api_status_text(), BACK_ADM)
+
+
+@r.message(AdminS.reply, F.text)
+async def adm_reply(m: Message, state: FSMContext):
+    if not is_admin(m.from_user.id):
+        return
+    d = await state.get_data()
+    try:
+        await core.answer_ticket(d["tid"], (m.text or "").strip()[:1500])
+    except core.ApiError as e:
+        return await m.answer(f"❌ {esc(e.detail)}", reply_markup=BACK_ADM)
+    await state.clear()
+    await m.answer(f"✅ Javob #{d['tid']} murojaatga yuborildi.", reply_markup=BACK_ADM)
 
 
 @r.message(AdminS.user, F.text)

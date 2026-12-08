@@ -64,6 +64,29 @@ nav div.on{color:var(--acc)}nav div.on i{transform:translateY(-2px) scale(1.12)}
 .tot{display:flex;justify-content:space-between;align-items:center;background:var(--panel);border:1px solid var(--acc);border-radius:18px;padding:18px;margin:16px 0}
 .tot b{font-size:26px;letter-spacing:-.5px}.btn.lg{padding:17px;font-size:17px;border-radius:18px;box-shadow:0 8px 24px rgba(91,124,255,.35)}
 .lim{text-align:center;color:var(--sun);font-weight:600;font-size:13.5px;margin-top:14px}
+
+.refbn{display:flex;align-items:center;gap:14px;background:linear-gradient(120deg,rgba(255,200,87,.16),rgba(91,124,255,.16));border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin:14px 0 4px;cursor:pointer;transition:transform .12s}
+.refbn:active{transform:scale(.98)}.refbn>span{font-size:26px}.refbn b{display:block;font-size:15px}.refbn i{margin-left:auto;font-style:normal;font-size:24px;color:var(--mut)}
+.refhero{position:relative;overflow:hidden;text-align:center;color:#fff;padding:26px 18px 22px;border-radius:26px;background:linear-gradient(145deg,#4a63f5,#2a3bb8 55%,#1a2370)}
+.refhero:before,.refhero:after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.08)}
+.refhero:before{width:170px;height:170px;left:-50px;top:-60px}.refhero:after{width:120px;height:120px;right:-30px;bottom:-40px;background:rgba(255,200,87,.18)}
+.refhero>*{position:relative}.rh-ic{font-size:44px;line-height:1;margin-bottom:6px;animation:fl 3s ease-in-out infinite}
+@keyframes fl{50%{transform:translateY(-6px) rotate(-4deg)}}
+.rh-t{opacity:.85;font-weight:600}.rh-b{font-size:40px;font-weight:800;color:#ffc857;letter-spacing:-1px;margin:4px 0}.rh-s{font-size:13px;opacity:.8}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;text-align:center}.stat b{display:block;font-size:22px;margin-top:4px}
+.reflink{background:var(--panel2);border:1px dashed var(--acc);border-radius:14px;padding:13px 12px;margin:8px 0 12px;font:600 13.5px ui-monospace,Menlo,monospace;word-break:break-all;text-align:center;cursor:pointer}
+.steps{display:flex;flex-direction:column;gap:10px}.step{display:flex;gap:13px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.step i{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--acc);color:#fff;font-style:normal;font-weight:800}
+textarea{resize:none}
+
+.stars{display:flex;justify-content:center;gap:6px;margin:6px 0 14px}.stars span{font-size:40px;line-height:1;cursor:pointer;color:var(--sun);transition:transform .12s;user-select:none}.stars span:active{transform:scale(1.25)}
+.rank{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:9px}
+.rank.me{border-color:var(--acc);background:linear-gradient(120deg,rgba(91,124,255,.16),transparent)}
+.rank .n{flex:none;width:36px;text-align:center;font-weight:800;font-size:18px;color:var(--mut)}.rank .t{flex:1;font-weight:700}.rank .p{font-weight:800;color:var(--sun);white-space:nowrap}
+.rv{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:13px 14px;margin-bottom:10px}
+.rv .h{display:flex;justify-content:space-between;gap:8px;align-items:center}.rv .s{color:var(--sun);letter-spacing:1px}
+.avg{display:flex;align-items:center;gap:16px;background:linear-gradient(135deg,#27337a,#141a42 70%);border-radius:22px;padding:18px;margin-bottom:14px;color:#eef1ff}
+:root[data-theme=light] .avg{background:linear-gradient(135deg,#4a63f5,#2a3bb8)}.avg b{font-size:44px;color:#ffc857;letter-spacing:-1px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -139,6 +162,8 @@ async function vHome() {
     const tile = (k, ic, name, cnt, act) => `<div class="tile ${cnt ? '' : 'off'}" onclick="${cnt ? act : "toast('Hozircha mavjud emas')"}"><div class="ic">${ic}</div><b>${name}</b><span class="small mut">${cnt ? 'Mavjud' : 'Tez orada'}</span></div>`;
     const smm = (c.insta || 0) + (c.tg || 0) + (c.tiktok || 0) + (c.other_smm || 0);
     view(`<div class="bal"><div class="l">Salom, ${esc(me.first_name || 'mehmon')}</div><div class="n">${money(me.balance)}</div><button class="btn sun" onclick="setTab('topup')">Hisobni to'ldirish</button></div>
+    ${me.ref_bonus > 0 && me.ref_link ? `<div class="refbn" onclick="push(vReferral)"><span>👥</span><div><b>Do'stlaringizni taklif qiling</b><div class="small mut">Har biri uchun <b style="color:var(--sun)">+${money(me.ref_bonus)}</b></div></div><i>›</i></div>` : ''}
+    <div class="refbn" style="margin:10px 0 4px" onclick="push(vRating)"><span>🏆</span><div><b>Reyting va izohlar</b><div class="small mut">${h.rating && h.rating.count ? '⭐ ' + h.rating.avg + ' · ' + h.rating.count + ' ta izoh' : 'Top xaridorlar va mijozlar fikri'}</div></div><i>›</i></div>
     <h2>Xizmatlar</h2>
     <div class="grid">
       ${tile('o', '🚀', 'Buyurtmalar', smm, "push(vPlatforms)")}
@@ -277,8 +302,8 @@ async function vProfile() {
     <div class="card"><div style="display:flex;justify-content:space-between"><div><b style="font-size:17px">${esc(me.first_name)}</b><div class="mut small">${me.username ? '@' + esc(me.username) : 'username yo\'q'}</div></div><div style="text-align:right"><div class="mut small">ID</div><b onclick="copy('${me.id}')">${me.id}</b></div></div>
     <div style="margin-top:14px" class="mut small">Joriy balans</div><div style="font-size:26px;font-weight:800;color:var(--sun)">${money(me.balance)}</div></div>
     <div class="card"><label style="margin-top:0">Promokod</label><div style="display:flex;gap:8px"><input id="pc" placeholder="PROMOKOD" style="text-transform:uppercase"><button class="btn" id="pb">Kiritish</button></div></div>
-    ${me.ref_link && me.ref_bonus > 0 ? `<div class="card"><b>👥 Do'stlarni taklif qiling</b><div class="small mut" style="margin:6px 0 10px">Har bir yangi do'st uchun ${money(me.ref_bonus)} olasiz. Taklif qilinganlar: <b>${me.ref_count}</b></div><div class="small" style="word-break:break-all;margin-bottom:10px">${esc(me.ref_link)}</div><div style="display:flex;gap:8px"><button class="btn" onclick="copy('${esc(me.ref_link)}')">Nusxalash</button><button class="btn sec" onclick="shareRef('${esc(me.ref_link)}')">Ulashish</button></div></div>` : ''}
-    ${me.support ? `<button class="btn sec block" style="margin-bottom:12px" onclick="tg?tg.openTelegramLink('https://t.me/${esc(me.support)}'):window.open('https://t.me/${esc(me.support)}')">🆘 Yordam xizmati</button>` : ''}
+    ${me.ref_link && me.ref_bonus > 0 ? `<div class="refbn" style="margin:0 0 12px" onclick="push(vReferral)"><span>👥</span><div><b>Referal</b><div class="small mut">${me.ref_count} ta do'st · har biri uchun +${money(me.ref_bonus)}</div></div><i>›</i></div>` : ''}
+    <button class="btn sec block" style="margin-bottom:12px" onclick="helpSheet('${esc(me.support)}')">🆘 Yordam</button>
     ${me.ai ? `<div class="card"><label style="margin-top:0">AI yordamchi</label><div style="display:flex;gap:8px"><input id="aq" placeholder="Savol yozing"><button class="btn" id="ab">So'rash</button></div><div id="aa" class="small" style="margin-top:10px"></div></div>` : ''}
     <h2>Buyurtmalarim</h2><div id="ol">${skel(3)}</div>
     <h2>To'lovlar tarixi</h2><div id="ph">${skel(1)}</div>`);
@@ -298,10 +323,80 @@ async function loadOrders() {
         extra = `<div style="margin-top:8px"><b onclick="copy('${esc(o.number.phone)}')">${esc(o.number.phone || '')}</b> · ${o.number.code ? 'Kod: <b style="color:var(--ok)">' + esc(o.number.code) + '</b>' + (o.number.password ? ' · Parol: <b>' + esc(o.number.password) + '</b>' : '') : '<span class="mut">kod kutilmoqda...</span>'}</div>`;
         if (!o.number.code && o.status === 'processing' && o.number.type !== 'telegram') extra += `<button class="btn bad" style="margin-top:8px;padding:8px 14px" onclick="cancelNum(${o.id})">Bekor qilish</button>`;
       }
+      if (o.can_review) extra += `<button class="btn sun" style="margin-top:8px;padding:9px 14px" onclick="reviewSheet(${o.id})">⭐ Izoh qoldirish</button>`;
       return `<div class="card" style="padding:12px 14px"><div style="display:flex;justify-content:space-between;gap:10px"><b>#${o.id} · ${esc(o.name)}</b><span class="st ${o.status}">${esc(o.status_text)}</span></div>
       <div class="small mut" style="margin-top:4px">${o.category === 'number' ? '' : esc(o.link || '') + (o.quantity > 1 ? ' · ' + o.quantity + ' ta' : '') + ' · '}${money(o.price)}</div>${extra}</div>`;
     }).join('') : '<div class="empty">Hali buyurtmalar yo\'q</div>';
   } catch (e) {}
+}
+
+
+async function vRating(tab = 'top', period = 'all') {
+  view(`<h1>🏆 Reyting</h1><div class="chips" style="margin-bottom:12px"><div class="chip ${tab === 'top' ? 'on' : ''}" onclick="vRating('top','${period}')">🏆 Top xaridorlar</div><div class="chip ${tab === 'rev' ? 'on' : ''}" onclick="vRating('rev')">⭐ Izohlar</div></div><div id="rb">${skel(5)}</div>`);
+  try {
+    if (tab === 'top') {
+      const d = await api('/leaderboard?period=' + period);
+      const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1);
+      $('#rb').innerHTML = `<div class="chips" style="margin-bottom:12px"><div class="chip ${period === 'all' ? 'on' : ''}" onclick="vRating('top','all')">🌐 Hammasi</div><div class="chip ${period === 'month' ? 'on' : ''}" onclick="vRating('top','month')">📅 Shu oy</div></div>` +
+        (d.top.length ? d.top.map((x, i) => `<div class="rank ${x.me ? 'me' : ''}"><div class="n">${medal(i)}</div><div class="t">${esc(x.name)}${x.me ? ' <span class="small mut">(siz)</span>' : ''}<div class="small mut" style="font-weight:500">${x.orders} ta buyurtma</div></div><div class="p">${money(x.spent)}</div></div>`).join('') : '<div class="empty">Hozircha reyting bo\'sh. Birinchi bo\'ling!</div>') +
+        (d.me ? `<div class="card" style="margin-top:6px;text-align:center">📍 Sizning o'rningiz: <b style="color:var(--sun);font-size:20px">${d.me.rank}</b><div class="small mut">${money(d.me.spent)} · ${d.me.orders} ta buyurtma</div></div>` : '<div class="small mut" style="text-align:center;margin-top:8px">Xarid qilsangiz, reytingda paydo bo\'lasiz</div>');
+    } else {
+      const d = await api('/reviews?page=0');
+      const card = x => `<div class="rv"><div class="h"><b>${esc(x.name)}</b><span class="s">${'★'.repeat(x.rating)}${'☆'.repeat(5 - x.rating)}</span></div><div class="small mut">${esc(x.product)} · ${esc(x.date)}</div>${x.comment ? `<div style="margin-top:8px">${esc(x.comment)}</div>` : ''}</div>`;
+      $('#rb').innerHTML = (d.count ? `<div class="avg"><b>${d.avg}</b><div><div style="color:#ffc857;font-size:20px;letter-spacing:2px">${'★'.repeat(Math.round(d.avg))}${'☆'.repeat(5 - Math.round(d.avg))}</div><div style="opacity:.8">${d.count} ta izoh</div></div></div>` : '') +
+        `<div id="rl">${d.items.length ? d.items.map(card).join('') : '<div class="empty">Hozircha izohlar yo\'q.<br>Xarid qiling va birinchi izohni siz qoldiring!</div>'}</div>` +
+        (d.items.length >= 10 ? '<button class="btn sec block" id="more">Yana ko\'rsatish</button>' : '');
+      let pg = 0;
+      const mb = $('#more');
+      if (mb) mb.onclick = async () => { pg++; const n = await api('/reviews?page=' + pg); $('#rl').insertAdjacentHTML('beforeend', n.items.map(card).join('')); if (n.items.length < 10) mb.remove(); };
+    }
+  } catch (e) { $('#rb').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+function reviewSheet(oid) {
+  let rating = 0;
+  sheet(`<h2 style="margin-top:0">⭐ Izoh qoldirish</h2><div class="small mut" style="text-align:center">Xizmatimizni baholang. Izoh yozish majburiy emas.</div>
+  <div class="stars" id="stz">${[1, 2, 3, 4, 5].map(n => `<span data-n="${n}">☆</span>`).join('')}</div>
+  <textarea id="rc" rows="3" maxlength="300" placeholder="Izoh (ixtiyoriy)"></textarea>
+  <button class="btn block" id="rs" style="margin-top:12px">Yuborish</button>`);
+  document.querySelectorAll('#stz span').forEach(s => s.onclick = () => {
+    rating = +s.dataset.n;
+    document.querySelectorAll('#stz span').forEach(x => x.textContent = (+x.dataset.n <= rating) ? '★' : '☆');
+  });
+  $('#rs').onclick = async () => {
+    if (!rating) return toast('Avval bahoni tanlang', true);
+    $('#rs').disabled = true;
+    try { await api('/reviews', {order_id: oid, rating, comment: $('#rc').value.trim()}); closeSheet(); toast('Rahmat! Izohingiz qabul qilindi 🙏'); loadOrders(); }
+    catch (e) { fail(e); } finally { $('#rs').disabled = false; }
+  };
+}
+function helpSheet(sup) {
+  sheet(`<h2 style="margin-top:0">🆘 Yordam</h2><div class="small mut" style="margin-bottom:12px">Muammo yoki savolingizni yozing. Admin javobini Telegram botga yuboradi.</div>
+  <textarea id="hm" rows="5" maxlength="800" placeholder="Masalan: to'lov qildim, balansga tushmadi..."></textarea>
+  <button class="btn block" id="hs" style="margin-top:12px">Yuborish</button>
+  ${sup ? `<button class="btn sec block" style="margin-top:8px" onclick="tg?tg.openTelegramLink('https://t.me/${sup}'):window.open('https://t.me/${sup}')">👤 Admin bilan to'g'ridan-to'g'ri yozish</button>` : ''}`);
+  $('#hs').onclick = async () => {
+    const text = $('#hm').value.trim();
+    if (text.length < 3) return toast('Xabar yozing', true);
+    $('#hs').disabled = true;
+    try { await api('/tickets', {text}); closeSheet(); toast('Yuborildi ✅ Javob botga keladi'); }
+    catch (e) { fail(e); } finally { $('#hs').disabled = false; }
+  };
+}
+async function vReferral() {
+  view(skel(4));
+  try {
+    const d = await api('/referrals');
+    if (!d.link || d.bonus <= 0) return view(`<h1>👥 Referal</h1><div class="empty">Referal tizimi hozircha o'chiq</div>`);
+    view(`<h1>👥 Referal</h1>
+    <div class="refhero"><div class="rh-ic">🎁</div><div class="rh-t">Do'stingizni taklif qiling</div><div class="rh-b">+${money(d.bonus)}</div><div class="rh-s">har bir yangi do'st uchun balansingizga avtomatik tushadi</div></div>
+    <div class="grid" style="margin-top:12px"><div class="stat"><div class="mut small">Taklif qilinganlar</div><b>${d.count} ta</b></div><div class="stat"><div class="mut small">Ishlab topilgan</div><b style="color:var(--sun)">${money(d.earned)}</b></div></div>
+    <div class="card" style="margin-top:12px"><div class="mut small">Sizning shaxsiy havolangiz</div><div class="reflink" onclick="copy('${esc(d.link)}')">${esc(d.link)}</div>
+      <div style="display:flex;gap:8px"><button class="btn sec" style="flex:1" onclick="copy('${esc(d.link)}')">📋 Nusxalash</button><button class="btn sun" style="flex:1" onclick="shareRef('${esc(d.link)}')">📤 Ulashish</button></div></div>
+    <h2>Qanday ishlaydi?</h2>
+    <div class="steps"><div class="step"><i>1</i><div>Havolangizni do'stlaringizga yuboring</div></div><div class="step"><i>2</i><div>Do'stingiz havola orqali botga kirib, <b>/start</b> bosadi</div></div><div class="step"><i>3</i><div>Siz darhol <b style="color:var(--sun)">${money(d.bonus)}</b> bonus olasiz 🎉</div></div></div>
+    <h2>So'nggi takliflar</h2>
+    ${d.recent.length ? d.recent.map(r => `<div class="row" style="cursor:default"><div class="t">👤 ${esc(r.name)}<div class="small mut">${esc(r.date)}</div></div><div class="p" style="color:var(--ok)">+${money(d.bonus)}</div></div>`).join('') : '<div class="empty" style="padding:20px">Hali hech kim qo\'shilmagan. Havolani ulashing!</div>'}`);
+  } catch (e) { view(`<div class="empty">${esc(e.message)}</div>`); }
 }
 function shareRef(l) { const u = 'https://t.me/share/url?url=' + encodeURIComponent(l) + '&text=' + encodeURIComponent("Ismoil SMM Shop — SMM, raqam, Premium va Stars"); tg ? tg.openTelegramLink(u) : window.open(u); }
 async function cancelNum(id) { try { await api(`/orders/${id}/cancel`, {}); toast('Bekor qilindi, pul qaytarildi'); loadOrders(); refreshMe().then(vProfileBal); } catch (e) { fail(e); } }

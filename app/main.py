@@ -149,7 +149,7 @@ async def home(u=Depends(auth)):
     sc = core.stars_config()
     counts["stars"] = 1 if sc["price"] > 0 else 0
     counts["number"] = 1 if (providers.locksmm.configured or (providers.fivesim.configured and core.fnum("rub_rate"))) else 0
-    return {"counts": counts, "stars": {**sc, "used": core.stars_used_today(u["id"])}}
+    return {"counts": counts, "stars": {**sc, "used": core.stars_used_today(u["id"])}, "rating": core.reviews_summary()}
 
 
 @api.get("/catalog")
@@ -197,7 +197,14 @@ async def orders_create(b: OrderIn, u=Depends(auth)):
 
 @api.get("/orders")
 async def orders_list(u=Depends(auth)):
-    return [order_view(o) for o in db.q("SELECT * FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50", (u["id"],))]
+    rows = db.q("SELECT * FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50", (u["id"],))
+    reviewed = {r["order_id"] for r in db.q("SELECT order_id FROM reviews WHERE user_id=?", (u["id"],))}
+    out = []
+    for o in rows:
+        v = order_view(o)
+        v["can_review"] = o["status"] == "completed" and o["id"] not in reviewed
+        out.append(v)
+    return out
 
 
 @api.post("/orders/{oid}/cancel")
@@ -248,6 +255,59 @@ class PromoIn(BaseModel):
 async def promo(b: PromoIn, u=Depends(auth)):
     bonus = await core.redeem_promo_full(u["id"], b.code)
     return {"bonus": bonus}
+
+
+class TicketIn(BaseModel):
+    text: str = Field(min_length=3, max_length=800)
+
+
+@api.post("/tickets")
+async def ticket_create(b: TicketIn, u=Depends(auth)):
+    tid = core.create_ticket(u["id"], b.text)
+    await core.notify_admins_ticket(tid)
+    return {"id": tid}
+
+
+@api.get("/referrals")
+async def referrals(u=Depends(auth)):
+    un = await bot_username()
+    rows = db.q("SELECT first_name, created_at FROM users WHERE referred_by=? ORDER BY created_at DESC LIMIT 8", (u["id"],))
+    cnt = db.one("SELECT COUNT(*) n FROM users WHERE referred_by=?", (u["id"],))["n"]
+    earned = db.one("SELECT COALESCE(SUM(delta),0) n FROM balance_log WHERE user_id=? AND reason LIKE 'Referal:%'", (u["id"],))["n"]
+    return {
+        "bonus": int(core.fnum("ref_bonus", 100)),
+        "link": f"https://t.me/{un}?start=ref_{u['id']}" if un else "",
+        "count": cnt, "earned": earned,
+        "recent": [{"name": ((r["first_name"] or "Do'st")[:1]) + "***", "date": r["created_at"][:10]} for r in rows],
+    }
+
+
+@api.get("/leaderboard")
+async def leaderboard(period: str = "all", u=Depends(auth)):
+    period = period if period in ("all", "month") else "all"
+    top = core.leaderboard(period, 10)
+    for x in top:
+        x["me"] = x.pop("uid") == u["id"]
+    return {"top": top, "me": core.user_rank(u["id"], period)}
+
+
+@api.get("/reviews")
+async def reviews_list(page: int = 0, u=Depends(auth)):
+    page = max(0, page)
+    return {**core.reviews_summary(), "items": core.list_reviews(10, page * 10)}
+
+
+class ReviewIn(BaseModel):
+    order_id: int
+    rating: int
+    comment: str = Field(default="", max_length=300)
+
+
+@api.post("/reviews")
+async def review_create(b: ReviewIn, u=Depends(auth)):
+    rid = core.create_review(u["id"], b.order_id, b.rating, b.comment)
+    await core.notify_admins_review(rid)
+    return {"ok": True}
 
 
 _ask_log: dict[int, list[float]] = {}

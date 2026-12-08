@@ -261,6 +261,98 @@ async def post_order_done(oid: int):
         log.warning("order post: %s", e)
 
 
+async def on_completed(oid: int):
+    """Buyurtma bajarilganda: kanalga e'lon + mijozdan baho so'rash."""
+    await post_order_done(oid)
+    await prompt_review(oid)
+
+
+# ---------- reyting va izohlar ----------
+def mask_name(n) -> str:
+    n = (n or "Mijoz").strip() or "Mijoz"
+    return (n[:2] if len(n) > 2 else n[:1]) + "***"
+
+
+def _period(period: str) -> str:
+    return "" if period != "month" else " AND strftime('%Y-%m',o.created_at,'+5 hours')=strftime('%Y-%m','now','+5 hours')"
+
+
+_OK = "o.status NOT IN ('canceled','error')"
+
+
+def leaderboard(period: str = "all", limit: int = 10) -> list:
+    rows = db.q(
+        f"SELECT u.id uid, u.first_name, COUNT(*) n, SUM(o.price-o.refunded_amount) s FROM orders o JOIN users u ON u.id=o.user_id"
+        f" WHERE {_OK} AND u.banned=0{_period(period)} GROUP BY u.id HAVING s>0 ORDER BY s DESC, n DESC LIMIT ?", (limit,))
+    return [{"rank": i + 1, "uid": r["uid"], "name": mask_name(r["first_name"]), "orders": r["n"], "spent": r["s"]} for i, r in enumerate(rows)]
+
+
+def user_rank(uid: int, period: str = "all"):
+    mine = db.one(f"SELECT COALESCE(SUM(o.price-o.refunded_amount),0) s, COUNT(*) n FROM orders o WHERE o.user_id=? AND {_OK}{_period(period)}", (uid,))
+    if not mine or mine["s"] <= 0:
+        return None
+    better = db.one(f"SELECT COUNT(*) c FROM (SELECT o.user_id, SUM(o.price-o.refunded_amount) s FROM orders o WHERE {_OK}{_period(period)}"
+                    f" GROUP BY o.user_id HAVING s>?)", (mine["s"],))["c"]
+    return {"rank": better + 1, "spent": mine["s"], "orders": mine["n"]}
+
+
+def reviews_summary() -> dict:
+    r = db.one("SELECT COUNT(*) n, AVG(rating) a FROM reviews WHERE hidden=0")
+    return {"count": r["n"], "avg": round(r["a"], 1) if r["a"] else 0}
+
+
+def list_reviews(limit: int = 10, offset: int = 0) -> list:
+    rows = db.q("SELECT r.id, r.rating, r.comment, r.created_at, u.first_name, o.product_name FROM reviews r"
+                " JOIN users u ON u.id=r.user_id JOIN orders o ON o.id=r.order_id WHERE r.hidden=0 ORDER BY r.id DESC LIMIT ? OFFSET ?", (limit, offset))
+    return [{"id": r["id"], "name": mask_name(r["first_name"]), "rating": r["rating"], "comment": r["comment"] or "",
+             "product": r["product_name"], "date": r["created_at"][:10]} for r in rows]
+
+
+def can_review(uid: int, oid: int) -> bool:
+    o = db.one("SELECT status FROM orders WHERE id=? AND user_id=?", (oid, uid))
+    return bool(o and o["status"] == "completed" and not db.one("SELECT 1 x FROM reviews WHERE order_id=?", (oid,)))
+
+
+def create_review(uid: int, oid: int, rating: int, comment: str = "") -> int:
+    o = db.one("SELECT * FROM orders WHERE id=? AND user_id=?", (oid, uid))
+    if not o:
+        raise ApiError(404, "Buyurtma topilmadi")
+    if o["status"] != "completed":
+        raise ApiError(400, "Izohni buyurtma bajarilgandan keyin qoldirasiz")
+    if not isinstance(rating, int) or rating < 1 or rating > 5:
+        raise ApiError(400, "Baho 1 dan 5 gacha bo'lsin")
+    try:
+        return db.ex("INSERT INTO reviews(order_id,user_id,rating,comment) VALUES(?,?,?,?)", (oid, uid, rating, (comment or "").strip()[:300])).lastrowid
+    except Exception:
+        raise ApiError(400, "Bu buyurtmaga izoh allaqachon qoldirilgan")
+
+
+async def prompt_review(oid: int):
+    from . import botapp
+    o = db.one("SELECT * FROM orders WHERE id=?", (oid,))
+    if not botapp.bot or not o or db.one("SELECT 1 x FROM reviews WHERE order_id=?", (oid,)):
+        return
+    try:
+        await botapp.bot.send_message(o["user_id"], f"⭐ <b>Buyurtma #{oid}</b> bajarildi. Xizmatimizni baholang (majburiy emas):",
+                                      reply_markup=botapp.rate_kb(oid))
+    except Exception as e:
+        log.info("review prompt %s: %s", oid, e)
+
+
+async def notify_admins_review(rid: int):
+    from . import botapp, config
+    r = db.one("SELECT r.*, o.product_name, u.first_name FROM reviews r JOIN orders o ON o.id=r.order_id JOIN users u ON u.id=r.user_id WHERE r.id=?", (rid,))
+    if not botapp.bot or not r:
+        return
+    text = (f"⭐ <b>Yangi izoh #{rid}</b>\n{'⭐' * r['rating']} · {html.escape(r['first_name'] or '')} (ID {r['user_id']})\n"
+            f"Buyurtma #{r['order_id']}: {html.escape(r['product_name'])}" + (f"\n\n{html.escape(r['comment'])}" if r["comment"] else ""))
+    for a in config.ADMIN_IDS:
+        try:
+            await botapp.bot.send_message(a, text, reply_markup=botapp.review_admin_kb(rid))
+        except Exception as e:
+            log.info("review notify %s: %s", a, e)
+
+
 async def notify_admins_payment(pid: int):
     """Adminlarga to'lov haqida tasdiqlash tugmalari bilan xabar (botda ham, panelda ham tasdiqlash mumkin)."""
     from . import botapp, config
@@ -506,7 +598,7 @@ async def sync_one(o):
         if s == "completed":
             db.ex("UPDATE orders SET status='completed', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             await notify(o["user_id"], f"✅ Buyurtma #{oid} bajarildi: {o['product_name']}")
-            await post_order_done(oid)
+            await on_completed(oid)
         elif s in ("canceled", "cancelled", "refunded", "fail", "failed"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             amt = refund_order(oid)
@@ -529,7 +621,7 @@ async def sync_one(o):
                 data["password"] = st["password"]
             db.ex("UPDATE orders SET status='completed', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps(data), oid))
             await notify(o["user_id"], f"📩 Raqam #{oid} uchun kod keldi: {data['code']}")
-            await post_order_done(oid)
+            await on_completed(oid)
         elif state in ("canceled", "expired"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             if data.get("type") == "telegram":
@@ -550,7 +642,7 @@ async def sync_one(o):
             except providers.ProviderError:
                 pass
             await notify(o["user_id"], f"📩 Raqam #{oid} uchun kod keldi: {data['code']}")
-            await post_order_done(oid)
+            await on_completed(oid)
         elif status in ("CANCELED", "TIMEOUT", "BANNED"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             amt = refund_order(oid)
@@ -640,6 +732,36 @@ async def apply_referral(uid: int, ref_id: int):
     return ref_id
 
 
+def create_ticket(uid: int, text: str, photo=None) -> int:
+    text = (text or "").strip()[:800]
+    if not text and not photo:
+        raise ApiError(400, "Xabar yozing")
+    if db.one("SELECT COUNT(*) n FROM tickets WHERE user_id=? AND status='open'", (uid,))["n"] >= 5:
+        raise ApiError(429, "Javob berilmagan murojaatlaringiz ko'p. Iltimos, admin javobini kuting")
+    return db.ex("INSERT INTO tickets(user_id,text,photo) VALUES(?,?,?)", (uid, text or "(rasm)", photo)).lastrowid
+
+
+async def notify_admins_ticket(tid: int):
+    from . import botapp, config
+    t = db.one("SELECT * FROM tickets WHERE id=?", (tid,))
+    if not botapp.bot or not t:
+        return
+    for a in config.ADMIN_IDS:
+        try:
+            await botapp.send_ticket(a, t)
+        except Exception as e:
+            log.info("ticket notify %s: %s", a, e)
+
+
+async def answer_ticket(tid: int, text: str):
+    t = db.one("SELECT * FROM tickets WHERE id=?", (tid,))
+    if not t:
+        raise ApiError(404, "Murojaat topilmadi")
+    db.ex("UPDATE tickets SET status='answered', answer=?, answered_at=CURRENT_TIMESTAMP WHERE id=?", (text, tid))
+    await notify(t["user_id"], f"📩 <b>Admin javobi</b> (murojaat #{tid})\n\n{html.escape(text)}\n\n"
+                               "Yana savolingiz bo'lsa, «☎️ Murojaat» tugmasidan yozing.")
+
+
 def create_payment(uid: int, amount: int) -> dict:
     card = db.get_setting("card_number")
     if not card:
@@ -674,7 +796,7 @@ async def admin_set_order_status(oid: int, status: str):
             await notify(o["user_id"], f"❌ Buyurtma #{oid} bekor qilindi. {money(amt)} balansga qaytarildi.")
     elif status == "completed":
         await notify(o["user_id"], f"✅ Buyurtma #{oid} bajarildi: {o['product_name']}")
-        await post_order_done(oid)
+        await on_completed(oid)
 
 
 def admin_stats() -> dict:
