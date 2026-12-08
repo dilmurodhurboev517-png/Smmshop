@@ -1,4 +1,5 @@
 """Biznes mantiq: narxlar, buyurtmalar, balans, promokod, sinxronizatsiya."""
+import html
 import json
 import logging
 import math
@@ -156,6 +157,139 @@ async def notify(uid: int, text: str):
             log.info("notify %s failed: %s", uid, e)
 
 
+# ---------- kanallar: majburiy obuna, promokod va buyurtma kanallari ----------
+_CH_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
+
+
+def norm_channel(s: str):
+    """'@kanal', 't.me/kanal', 'https://t.me/kanal' yoki -100... ID ni normallashtiradi. Noto'g'ri bo'lsa None."""
+    s = (s or "").strip()
+    if re.fullmatch(r"-100\d{5,}", s):
+        return s
+    for pre in ("https://t.me/", "http://t.me/", "t.me/", "@"):
+        if s.lower().startswith(pre):
+            s = s[len(pre):]
+            break
+    s = s.split("/")[0].split("?")[0]
+    return "@" + s if _CH_RE.match(s) else None
+
+
+def parse_channels(v: str) -> list:
+    out = []
+    for tok in re.split(r"[,\s]+", v or ""):
+        ch = norm_channel(tok)
+        if ch and ch not in out:
+            out.append(ch)
+    return out
+
+
+def chat_ref(ch: str):
+    return int(ch) if ch.lstrip("-").isdigit() else ch
+
+
+def promo_text(p, ended: bool = False) -> str:
+    over = ended or not p["active"] or (p["max_uses"] and p["used"] >= p["max_uses"])
+    lim = f"{p['used']}/{p['max_uses']}" if p["max_uses"] else "∞"
+    t = (f"🎁 <b>PROMOKOD</b>\n\n🏷 Promokod: <code>{html.escape(p['code'])}</code>\n"
+         f"💵 Bonus: <b>{money(p['bonus'])}</b>\n👥 Limit: <b>{lim}</b>\n\n")
+    t += "⛔ <b>Bu promokod tugadi!</b>" if over else "Promokodni botda «💵 Mening hisobim» → «🎁 Promokod kiritish» orqali kiriting."
+    return t
+
+
+async def post_promo(pid: int) -> bool:
+    from . import botapp
+    ch = norm_channel(db.get_setting("promo_channel", ""))
+    p = db.one("SELECT * FROM promocodes WHERE id=?", (pid,))
+    if not (ch and botapp.bot and p):
+        return False
+    try:
+        msg = await botapp.bot.send_message(chat_ref(ch), promo_text(p), reply_markup=await botapp.open_bot_kb())
+        db.ex("UPDATE promocodes SET channel_msg_id=? WHERE id=?", (msg.message_id, pid))
+        return True
+    except Exception as e:
+        log.warning("promo post: %s", e)
+        return False
+
+
+async def refresh_promo_post(pid: int, ended: bool = False):
+    from . import botapp
+    ch = norm_channel(db.get_setting("promo_channel", ""))
+    p = db.one("SELECT * FROM promocodes WHERE id=?", (pid,))
+    if not (ch and botapp.bot and p and p["channel_msg_id"]):
+        return
+    over = ended or not p["active"] or (p["max_uses"] and p["used"] >= p["max_uses"])
+    try:
+        await botapp.bot.edit_message_text(promo_text(p, ended), chat_id=chat_ref(ch), message_id=p["channel_msg_id"],
+                                           reply_markup=None if over else await botapp.open_bot_kb())
+    except Exception as e:
+        log.info("promo edit: %s", e)
+
+
+async def redeem_promo_full(uid: int, code: str) -> int:
+    bonus = redeem_promo(uid, code)
+    p = db.one("SELECT id FROM promocodes WHERE code=?", ((code or "").strip().upper(),))
+    if p:
+        await refresh_promo_post(p["id"])
+    return bonus
+
+
+def _mask(o) -> str:
+    name = (o.get("first_name") or "Mijoz").strip()
+    uid = str(o["user_id"])
+    return f"{html.escape(name[:1])}*** · ID {uid[:2]}***{uid[-2:]}"
+
+
+async def post_order_done(oid: int):
+    """Buyurtma bajarilganda buyurtmalar kanaliga e'lon (bir marta). Havola va raqamlar yashiriladi."""
+    from . import botapp
+    ch = norm_channel(db.get_setting("order_channel", ""))
+    if not (ch and botapp.bot):
+        return
+    with db.lock:
+        if db.ex("UPDATE orders SET posted=1 WHERE id=? AND posted=0", (oid,)).rowcount == 0:
+            return
+    o = db.one("SELECT o.*, u.first_name FROM orders o LEFT JOIN users u ON u.id=o.user_id WHERE o.id=?", (oid,))
+    if not o:
+        return
+    t = f"✅ <b>Buyurtma bajarildi</b>\n\n📦 Xizmat: <b>{html.escape(o['product_name'])}</b>\n"
+    if o["category"] not in ("number", "stars", "gift", "premium") and o["quantity"] > 1:
+        t += f"🔢 Miqdor: <b>{o['quantity']}</b>\n"
+    t += f"💰 Summa: <b>{money(o['price'])}</b>\n👤 Mijoz: {_mask(o)}\n🆔 Buyurtma: #{oid}"
+    try:
+        await botapp.bot.send_message(chat_ref(ch), t, reply_markup=await botapp.open_bot_kb())
+    except Exception as e:
+        log.warning("order post: %s", e)
+
+
+async def notify_admins_payment(pid: int):
+    """Adminlarga to'lov haqida tasdiqlash tugmalari bilan xabar (botda ham, panelda ham tasdiqlash mumkin)."""
+    from . import botapp, config
+    p = db.one("SELECT p.*, u.username, u.first_name FROM payments p LEFT JOIN users u ON u.id=p.user_id WHERE p.id=?", (pid,))
+    if not botapp.bot or not p:
+        return
+    text = (f"💳 <b>To'lov #{pid}</b>\nMijoz: {html.escape(p['first_name'] or '')} (@{html.escape(p['username'] or '-')}) · ID {p['user_id']}\n"
+            f"Summa: <b>{money(p['amount'])}</b>\nIzoh kodi: P{pid}\n\nPul kartaga tushganini tekshirib tasdiqlang.")
+    for a in config.ADMIN_IDS:
+        try:
+            await botapp.bot.send_message(a, text, reply_markup=botapp.pay_kb(pid))
+        except Exception as e:
+            log.info("admin notify %s: %s", a, e)
+
+
+async def notify_admins_order(oid: int):
+    from . import botapp, config
+    o = db.one("SELECT o.*, u.username, u.first_name FROM orders o LEFT JOIN users u ON u.id=o.user_id WHERE o.id=?", (oid,))
+    if not botapp.bot or not o:
+        return
+    text = (f"🆕 <b>Buyurtma #{oid}</b> (o'zingiz yetkazasiz)\n{html.escape(o['product_name'])}\nQabul qiluvchi: {html.escape(o['link'] or '')}\n"
+            f"Miqdor: {o['quantity']}\nSumma: <b>{money(o['price'])}</b>\nMijoz: {html.escape(o['first_name'] or '')} (@{html.escape(o['username'] or '-')}) · ID {o['user_id']}")
+    for a in config.ADMIN_IDS:
+        try:
+            await botapp.bot.send_message(a, text, reply_markup=botapp.order_kb(oid))
+        except Exception as e:
+            log.info("admin notify %s: %s", a, e)
+
+
 async def notify_admins(text: str):
     from . import config
     for a in config.ADMIN_IDS:
@@ -196,7 +330,7 @@ async def create_order(uid: int, product_id: int, link: str, qty: int):
             refund_order(oid)
             raise ApiError(502, "Xizmat vaqtincha ishlamayapti. Pul balansingizga qaytarildi")
     else:
-        await notify_admins(f"🆕 Qo'lda bajariladigan buyurtma #{oid}: {p['name']} → {link}")
+        await notify_admins_order(oid)
     return db.one("SELECT * FROM orders WHERE id=?", (oid,))
 
 
@@ -258,7 +392,15 @@ def norm_username(s: str) -> str:
 
 
 def stars_config() -> dict:
-    return {"price": int(fnum("stars_price", 220)), "min": int(fnum("stars_min", 50)), "max": int(fnum("stars_max", 100000))}
+    return {"price": int(fnum("stars_price", 220)), "min": int(fnum("stars_min", 50)), "max": int(fnum("stars_max", 100000)),
+            "daily": int(fnum("stars_daily", 0))}
+
+
+def stars_used_today(uid: int) -> int:
+    r = db.one(
+        "SELECT COALESCE(SUM(quantity),0) n FROM orders WHERE user_id=? AND category='stars'"
+        " AND status NOT IN ('canceled','error') AND date(created_at,'+5 hours')=date('now','+5 hours')", (uid,))
+    return int(r["n"])
 
 
 async def create_stars_order(uid: int, username: str, qty: int):
@@ -268,6 +410,10 @@ async def create_stars_order(uid: int, username: str, qty: int):
     if qty < cfg["min"] or qty > cfg["max"]:
         raise ApiError(400, f"Stars miqdori {cfg['min']} dan {cfg['max']} gacha bo'lishi kerak")
     username = norm_username(username)
+    if cfg["daily"] > 0:
+        used = stars_used_today(uid)
+        if used + qty > cfg["daily"]:
+            raise ApiError(400, f"Kunlik limit {cfg['daily']} Stars. Bugun yana {max(cfg['daily'] - used, 0)} Stars olishingiz mumkin")
     price = qty * cfg["price"]
     cost = math.ceil(qty * fnum("stars_cost", 0))
     with db.lock:
@@ -280,7 +426,7 @@ async def create_stars_order(uid: int, username: str, qty: int):
             (uid, f"{qty} Stars", username, qty, price, cost),
         ).lastrowid
         db.ex("INSERT INTO balance_log(user_id,delta,reason) VALUES(?,?,?)", (uid, -price, f"Stars #{oid}"))
-    await notify_admins(f"⭐ Yangi Stars buyurtma #{oid}: {qty} Stars → {username} ({money(price)})")
+    await notify_admins_order(oid)
     return db.one("SELECT * FROM orders WHERE id=?", (oid,))
 
 
@@ -360,6 +506,7 @@ async def sync_one(o):
         if s == "completed":
             db.ex("UPDATE orders SET status='completed', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             await notify(o["user_id"], f"✅ Buyurtma #{oid} bajarildi: {o['product_name']}")
+            await post_order_done(oid)
         elif s in ("canceled", "cancelled", "refunded", "fail", "failed"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             amt = refund_order(oid)
@@ -382,6 +529,7 @@ async def sync_one(o):
                 data["password"] = st["password"]
             db.ex("UPDATE orders SET status='completed', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps(data), oid))
             await notify(o["user_id"], f"📩 Raqam #{oid} uchun kod keldi: {data['code']}")
+            await post_order_done(oid)
         elif state in ("canceled", "expired"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             if data.get("type") == "telegram":
@@ -402,6 +550,7 @@ async def sync_one(o):
             except providers.ProviderError:
                 pass
             await notify(o["user_id"], f"📩 Raqam #{oid} uchun kod keldi: {data['code']}")
+            await post_order_done(oid)
         elif status in ("CANCELED", "TIMEOUT", "BANNED"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             amt = refund_order(oid)
@@ -489,6 +638,106 @@ async def apply_referral(uid: int, ref_id: int):
         adjust_balance(ref_id, bonus, f"Referal: {uid}")
     await notify(ref_id, f"👥 Sizning havolangiz orqali yangi do'st keldi! Balansingizga {money(bonus)} qo'shildi.")
     return ref_id
+
+
+def create_payment(uid: int, amount: int) -> dict:
+    card = db.get_setting("card_number")
+    if not card:
+        raise ApiError(503, "To'lov usuli hali sozlanmagan")
+    mn = int(fnum("min_topup", 5000))
+    if amount < mn or amount > 100_000_000:
+        raise ApiError(400, f"Summa {money(mn)} dan 100 000 000 gacha bo'lishi kerak")
+    open_n = db.one("SELECT COUNT(*) n FROM payments WHERE user_id=? AND status IN ('pending','submitted')", (uid,))["n"]
+    if open_n >= 5:
+        raise ApiError(429, "Tekshirilmagan to'lovlar ko'p. Avval ularni yakunlang")
+    pid = db.ex("INSERT INTO payments(user_id,amount) VALUES(?,?)", (uid, amount)).lastrowid
+    return {"id": pid, "amount": amount, "card_number": card, "card_owner": db.get_setting("card_owner"), "code": f"P{pid}"}
+
+
+async def submit_payment(uid: int, pid: int, note: str = ""):
+    c = db.ex("UPDATE payments SET status='submitted', note=? WHERE id=? AND user_id=? AND status='pending'", (note, pid, uid))
+    if c.rowcount == 0:
+        raise ApiError(400, "To'lov topilmadi yoki allaqachon yuborilgan")
+    await notify_admins_payment(pid)
+
+
+async def admin_set_order_status(oid: int, status: str):
+    if status not in STATUS_UZ:
+        raise ApiError(400, "Noto'g'ri holat")
+    o = db.one("SELECT * FROM orders WHERE id=?", (oid,))
+    if not o:
+        raise ApiError(404, "Buyurtma topilmadi")
+    db.ex("UPDATE orders SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (status, oid))
+    if status in ("canceled", "error"):
+        amt = refund_order(oid)
+        if amt:
+            await notify(o["user_id"], f"❌ Buyurtma #{oid} bekor qilindi. {money(amt)} balansga qaytarildi.")
+    elif status == "completed":
+        await notify(o["user_id"], f"✅ Buyurtma #{oid} bajarildi: {o['product_name']}")
+        await post_order_done(oid)
+
+
+def admin_stats() -> dict:
+    L = "date(created_at,'+5 hours')"
+    net, prof = "COALESCE(SUM(price-refunded_amount),0)", "COALESCE(SUM(price-refunded_amount-cost),0)"
+    today = f"{L}=date('now','+5 hours')"
+    month = "strftime('%Y-%m',created_at,'+5 hours')=strftime('%Y-%m','now','+5 hours')"
+    ok = "status NOT IN ('canceled','error')"
+    s = lambda sql: db.one(sql)["n"]
+    return {
+        "users": s("SELECT COUNT(*) n FROM users"),
+        "users_today": s(f"SELECT COUNT(*) n FROM users WHERE {today}"),
+        "balance_total": s("SELECT COALESCE(SUM(balance),0) n FROM users"),
+        "orders": s("SELECT COUNT(*) n FROM orders"),
+        "orders_active": s("SELECT COUNT(*) n FROM orders WHERE status IN ('pending','processing')"),
+        "rev_today": s(f"SELECT {net} n FROM orders WHERE {today} AND {ok}"),
+        "rev_month": s(f"SELECT {net} n FROM orders WHERE {month} AND {ok}"),
+        "profit_today": s(f"SELECT {prof} n FROM orders WHERE {today} AND {ok}"),
+        "profit_month": s(f"SELECT {prof} n FROM orders WHERE {month} AND {ok}"),
+        "dep_today": s("SELECT COALESCE(SUM(amount),0) n FROM payments WHERE status='approved' AND date(checked_at,'+5 hours')=date('now','+5 hours')"),
+        "dep_month": s("SELECT COALESCE(SUM(amount),0) n FROM payments WHERE status='approved' AND strftime('%Y-%m',checked_at,'+5 hours')=strftime('%Y-%m','now','+5 hours')"),
+        "pay_pending": s("SELECT COUNT(*) n FROM payments WHERE status='submitted'"),
+    }
+
+
+NUMBER_SERVICES = [("telegram", "Telegram"), ("instagram", "Instagram"), ("whatsapp", "WhatsApp"),
+                   ("tiktok", "TikTok"), ("google", "Google"), ("facebook", "Facebook"), ("twitter", "X (Twitter)")]
+
+
+async def number_services_list():
+    if providers.locksmm.configured:
+        try:
+            return [{"id": n["code"], "name": n.get("name", n["code"]), "type": n.get("type", "sms")} for n in await ls_networks()]
+        except providers.ProviderError:
+            raise ApiError(502, "Raqamlar xizmati javob bermadi")
+    if not providers.fivesim.configured or not fnum("rub_rate"):
+        return []
+    return [{"id": i, "name": n, "type": "sms"} for i, n in NUMBER_SERVICES]
+
+
+async def number_countries_list(service: str):
+    if providers.locksmm.configured:
+        try:
+            rows = await ls_listing(service)
+        except providers.ProviderError:
+            raise ApiError(502, "Raqamlar xizmati javob bermadi")
+        out = [{"country": r["code"], "name": r["name"], "operator": "", "price": ls_sale(r["price"]), "count": r["count"]}
+               for r in rows if r["count"] != 0]
+        return sorted(out, key=lambda x: x["price"])[:120]
+    if service not in dict(NUMBER_SERVICES):
+        raise ApiError(400, "Noto'g'ri xizmat")
+    if not providers.fivesim.configured:
+        raise ApiError(503, "Raqamlar xizmati ulanmagan")
+    try:
+        rows = await _cached("fs_" + service, 60, lambda: providers.fivesim.prices(service))
+    except providers.ProviderError:
+        raise ApiError(502, "Raqamlar xizmati javob bermadi")
+    out = []
+    for r in rows[:80]:
+        price = number_price(r["cost"])
+        if price:
+            out.append({"country": r["country"], "name": r["country"], "operator": r["operator"], "price": price, "count": r["count"]})
+    return out
 
 
 async def approve_payment(pid: int):

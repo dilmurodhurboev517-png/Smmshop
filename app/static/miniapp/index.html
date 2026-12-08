@@ -54,6 +54,16 @@ nav div.on{color:var(--acc)}nav div.on i{transform:translateY(-2px) scale(1.12)}
 .skel{height:56px;border-radius:14px;background:linear-gradient(90deg,var(--panel),var(--panel2),var(--panel));background-size:200% 100%;animation:sk 1.2s infinite;margin-bottom:9px}
 @keyframes sk{to{background-position:-200% 0}}
 .big{font-size:26px;font-weight:800;letter-spacing:.5px;word-break:break-all}
+
+.hero{position:relative;height:150px;border-radius:22px;overflow:hidden;margin-bottom:18px;background:radial-gradient(circle at 75% 40%,rgba(255,200,87,.35),transparent 55%),linear-gradient(135deg,#1d2266,#0a0e33 70%);color:#fff}
+.hero svg{position:absolute;right:14px;top:10px;width:140px;height:130px;filter:drop-shadow(0 6px 18px rgba(255,200,87,.45))}
+.hero div{position:absolute;left:18px;bottom:16px}.hero b{font-size:24px;display:block;letter-spacing:-.4px}.hero span{opacity:.8;font-size:13.5px}
+.pf{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:0 16px}
+.pf:focus-within{border-color:var(--acc)}.pf i{font-style:normal;color:var(--acc);font-weight:800;font-size:18px}
+.pf input{border:0;background:none;padding:16px 4px;font-size:16px}
+.tot{display:flex;justify-content:space-between;align-items:center;background:var(--panel);border:1px solid var(--acc);border-radius:18px;padding:18px;margin:16px 0}
+.tot b{font-size:26px;letter-spacing:-.5px}.btn.lg{padding:17px;font-size:17px;border-radius:18px;box-shadow:0 8px 24px rgba(91,124,255,.35)}
+.lim{text-align:center;color:var(--sun);font-weight:600;font-size:13.5px;margin-top:14px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -84,6 +94,7 @@ async function api(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const d = await r.json().catch(() => ({}));
+  if (r.status === 403 && d.detail && d.detail.code === 'subscribe') { showSub(d.detail.channels || []); return new Promise(() => {}); }
   if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : "Xatolik yuz berdi");
   return d;
 }
@@ -96,6 +107,13 @@ $('#sheetbg').onclick = closeSheet;
 const skel = n => Array.from({length:n}, () => '<div class="skel"></div>').join('');
 async function refreshMe() { S.me = await api('/me'); return S.me; }
 
+function showSub(chs) {
+  closeSheet(); clearInterval(S.timer);
+  $('nav').style.display = 'none';
+  view(`<h1>📢 Obuna bo'ling</h1><div class="mut" style="margin-bottom:16px">Do'kondan foydalanish uchun quyidagi kanallarga obuna bo'ling, so'ng «Tekshirish» ni bosing.</div>` +
+    chs.map(c => `<div class="row" onclick="${tg ? `tg.openTelegramLink('https://t.me/${esc(c.slice(1))}')` : `window.open('https://t.me/${esc(c.slice(1))}')`}"><div class="t">${esc(c)}</div><div class="p">Ochish</div></div>`).join('') +
+    `<button class="btn block" style="margin-top:12px" onclick="location.reload()">✅ Tekshirish</button>`);
+}
 /* ---------- navigatsiya ---------- */
 function run() {
   clearInterval(S.timer); closeSheet();
@@ -170,22 +188,26 @@ function orderSheet(id) {
   };
 }
 async function vStars() {
-  view(skel(3));
-  try { if (!S.home) S.home = await api('/home'); } catch (e) { return view(`<div class="empty">${esc(e.message)}</div>`); }
+  view(skel(4));
+  try { S.home = await api('/home'); } catch (e) { return view(`<div class="empty">${esc(e.message)}</div>`); }
   const cfg = S.home.stars;
-  view(`<h1>⭐ Telegram Stars</h1><div class="card"><label style="margin-top:0">Necha Stars kerak?</label>
-  <input id="sq" type="number" inputmode="numeric" placeholder="Masalan: 100">
-  <div class="chips" style="margin-top:10px">${[50, 100, 250, 500, 1000].filter(v => v >= cfg.min && v <= cfg.max).map(v => `<div class="chip" data-v="${v}">${v}</div>`).join('')}</div>
-  <label>Qabul qiluvchi Telegram username</label><input id="su" placeholder="@username" autocomplete="off">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin:18px 0 6px"><span class="mut">Narxi</span><b id="sp" style="color:var(--sun);font-size:22px">0 so'm</b></div>
-  <div class="small mut" style="margin-bottom:14px">1 Stars = ${money(cfg.price)} · ${cfg.min} dan ${cfg.max} gacha</div>
-  <button class="btn block" id="go">Buyurtma berish</button></div>`);
+  const left = cfg.daily > 0 ? Math.max(cfg.daily - cfg.used, 0) : null;
+  view(`<h1 style="margin-bottom:2px">Telegram Stars</h1><div class="mut" style="margin-bottom:14px">Username'ga yuboriladi</div>
+  <div class="hero"><svg viewBox="0 0 100 96"><defs><linearGradient id="gs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe27a"/><stop offset="1" stop-color="#f0a30a"/></linearGradient></defs><polygon points="50,4 62,36 96,38 69,59 79,92 50,73 21,92 31,59 4,38 38,36" fill="url(#gs)" stroke="#ffd25a" stroke-width="3" stroke-linejoin="round"/></svg><div><b>Telegram Stars</b><span>Telegram ichidagi token</span></div></div>
+  <label style="margin-top:0">Username</label>
+  <div class="pf"><i>@</i><input id="su" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <div style="margin:22px 0 10px" class="mut">1 Stars narxi: <b style="color:var(--sun)">${money(cfg.price)}</b></div>
+  <div class="pf"><i>★</i><input id="sq" type="number" inputmode="numeric" placeholder="${cfg.min} – ${cfg.max}"></div>
+  <div class="chips" style="margin-top:12px">${[50, 100, 200, 500, 1000, 2000].filter(v => v >= cfg.min && v <= cfg.max).map(v => `<div class="chip" data-v="${v}">${v}</div>`).join('')}</div>
+  <div class="tot"><span class="mut">Jami</span><b id="sp">0 so'm</b></div>
+  <button class="btn block lg" id="go">Sotib olish</button>
+  ${left !== null ? `<div class="lim">Sizning kunlik sotib olish limitingiz: ${left} / ${cfg.daily} Stars</div>` : ''}`);
   const upd = () => { $('#sp').textContent = money((+$('#sq').value || 0) * cfg.price); };
   $('#sq').oninput = upd;
   document.querySelectorAll('.chip[data-v]').forEach(c => c.onclick = () => { $('#sq').value = c.dataset.v; upd(); });
   $('#go').onclick = async () => {
     $('#go').disabled = true;
-    try { await api('/stars', {username: $('#su').value, quantity: +$('#sq').value}); toast('Buyurtma qabul qilindi ✅'); await refreshMe(); setTab('profile'); }
+    try { await api('/stars', {username: $('#su').value.replace(/^@/, ''), quantity: +$('#sq').value}); toast('Buyurtma qabul qilindi ✅'); await refreshMe(); setTab('profile'); }
     catch (e) { fail(e); } finally { $('#go').disabled = false; }
   };
 }

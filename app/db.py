@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS orders(
   status TEXT NOT NULL DEFAULT 'pending',
   provider_order_id TEXT, result TEXT,
   refunded INTEGER NOT NULL DEFAULT 0, refunded_amount INTEGER NOT NULL DEFAULT 0,
+  posted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS promocodes(
   code TEXT NOT NULL UNIQUE, bonus INTEGER NOT NULL,
   max_uses INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1,
+  channel_msg_id INTEGER,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS promo_uses(
@@ -88,7 +90,7 @@ CREATE TABLE IF NOT EXISTS api_log(
 """
 
 DEFAULTS = {"markup": "20", "min_topup": "5000", "ref_bonus": "100", "markup_number": "10",
-            "stars_price": "220", "stars_min": "50", "stars_max": "100000"}
+            "stars_price": "220", "stars_min": "50", "stars_max": "100000", "stars_daily": "0"}
 
 
 def init():
@@ -97,9 +99,21 @@ def init():
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
         if "referred_by" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER")
+        if "channel_msg_id" not in [r["name"] for r in conn.execute("PRAGMA table_info(promocodes)")]:
+            conn.execute("ALTER TABLE promocodes ADD COLUMN channel_msg_id INTEGER")
+        if "posted" not in [r["name"] for r in conn.execute("PRAGMA table_info(orders)")]:
+            conn.execute("ALTER TABLE orders ADD COLUMN posted INTEGER NOT NULL DEFAULT 0")
         for k, v in DEFAULTS.items():
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
         conn.execute("UPDATE settings SET value='10' WHERE key='markup_number' AND (value IS NULL OR value='')")
+        if conn.execute("SELECT 1 FROM settings WHERE key='gifts_seeded'").fetchone() is None:
+            for stars in (15, 25, 50, 100):
+                conn.execute(
+                    "INSERT INTO products(category,name,provider,price_override,min_qty,max_qty,unit_qty,description)"
+                    " VALUES('gift',?, 'manual', ?, 1, 1, 1, ?)",
+                    (f"🎁 Gift {stars} Stars", stars * 220, f"{stars} Stars qiymatidagi sovg'a"),
+                )
+            conn.execute("INSERT INTO settings(key,value) VALUES('gifts_seeded','1')")
 
 
 def q(sql, args=()):

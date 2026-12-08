@@ -91,6 +91,10 @@ async def auth(request: Request):
     u = db.one("SELECT * FROM users WHERE id=?", (tu["id"],))
     if u["banned"]:
         raise HTTPException(403, "Hisobingiz bloklangan")
+    if u["id"] not in config.ADMIN_IDS:
+        missing = await botapp.check_subs(u["id"])
+        if missing:
+            raise HTTPException(403, {"code": "subscribe", "channels": missing})
     return u
 
 
@@ -145,12 +149,12 @@ async def home(u=Depends(auth)):
     sc = core.stars_config()
     counts["stars"] = 1 if sc["price"] > 0 else 0
     counts["number"] = 1 if (providers.locksmm.configured or (providers.fivesim.configured and core.fnum("rub_rate"))) else 0
-    return {"counts": counts, "stars": sc}
+    return {"counts": counts, "stars": {**sc, "used": core.stars_used_today(u["id"])}}
 
 
 @api.get("/catalog")
 async def catalog(category: str, u=Depends(auth)):
-    rows = db.q("SELECT * FROM products WHERE category=? AND active=1 ORDER BY name LIMIT 1500", (category,))
+    rows = db.q("SELECT * FROM products WHERE category=? AND active=1 ORDER BY price_override IS NULL, price_override, name LIMIT 1500", (category,))
     return [core.public_product(p) for p in rows if core.available(p)]
 
 
@@ -161,42 +165,12 @@ _num_cache: dict[str, tuple[float, list]] = {}
 
 @api.get("/numbers/services")
 async def number_services(u=Depends(auth)):
-    if providers.locksmm.configured:
-        try:
-            return [{"id": n["code"], "name": n.get("name", n["code"]), "type": n.get("type", "sms")} for n in await core.ls_networks()]
-        except providers.ProviderError:
-            raise ApiError(502, "Raqamlar xizmati javob bermadi")
-    if not providers.fivesim.configured or not core.fnum("rub_rate"):
-        return []
-    return [{"id": i, "name": n} for i, n in NUMBER_SERVICES]
+    return await core.number_services_list()
 
 
 @api.get("/numbers/countries")
 async def number_countries(service: str, u=Depends(auth)):
-    if providers.locksmm.configured:
-        try:
-            rows = await core.ls_listing(service)
-        except providers.ProviderError:
-            raise ApiError(502, "Raqamlar xizmati javob bermadi")
-        out = [{"country": r_["code"], "name": r_["name"], "operator": "", "price": core.ls_sale(r_["price"]), "count": r_["count"]}
-               for r_ in rows if r_["count"] != 0]
-        return sorted(out, key=lambda x: x["price"])[:120]
-    if service not in dict(NUMBER_SERVICES):
-        raise ApiError(400, "Noto'g'ri xizmat")
-    if not providers.fivesim.configured:
-        raise ApiError(503, "Raqamlar xizmati ulanmagan")
-    hit = _num_cache.get(service)
-    if not hit or time.time() - hit[0] > 60:
-        try:
-            _num_cache[service] = (time.time(), await providers.fivesim.prices(service))
-        except providers.ProviderError:
-            raise ApiError(502, "Raqamlar xizmati javob bermadi")
-    out = []
-    for r_ in _num_cache[service][1][:80]:
-        price = core.number_price(r_["cost"])
-        if price:
-            out.append({"country": r_["country"], "operator": r_["operator"], "price": price, "count": r_["count"]})
-    return out
+    return await core.number_countries_list(service)
 
 
 class NumBuy(BaseModel):
@@ -248,17 +222,7 @@ class PayIn(BaseModel):
 
 @api.post("/payments")
 async def pay_create(b: PayIn, u=Depends(auth)):
-    card = db.get_setting("card_number")
-    if not card:
-        raise ApiError(503, "To'lov usuli hali sozlanmagan")
-    mn = int(core.fnum("min_topup", 5000))
-    if b.amount < mn or b.amount > 100_000_000:
-        raise ApiError(400, f"Summa {core.money(mn)} dan 100 000 000 gacha bo'lishi kerak")
-    open_n = db.one("SELECT COUNT(*) n FROM payments WHERE user_id=? AND status IN ('pending','submitted')", (u["id"],))["n"]
-    if open_n >= 5:
-        raise ApiError(429, "Tekshirilmagan to'lovlar ko'p. Avval ularni yakunlang")
-    pid = db.ex("INSERT INTO payments(user_id,amount) VALUES(?,?)", (u["id"], b.amount)).lastrowid
-    return {"id": pid, "amount": b.amount, "card_number": card, "card_owner": db.get_setting("card_owner"), "code": f"P{pid}"}
+    return core.create_payment(u["id"], b.amount)
 
 
 class SubmitIn(BaseModel):
@@ -267,10 +231,7 @@ class SubmitIn(BaseModel):
 
 @api.post("/payments/{pid}/submit")
 async def pay_submit(pid: int, b: SubmitIn, u=Depends(auth)):
-    c = db.ex("UPDATE payments SET status='submitted', note=? WHERE id=? AND user_id=? AND status='pending'", (b.note, pid, u["id"]))
-    if c.rowcount == 0:
-        raise ApiError(400, "To'lov topilmadi yoki allaqachon yuborilgan")
-    await core.notify_admins(f"💳 Yangi to'lov #{pid} tekshiruvga yuborildi. Admin panelni oching.")
+    await core.submit_payment(u["id"], pid, b.note)
     return {"ok": True}
 
 
@@ -285,7 +246,7 @@ class PromoIn(BaseModel):
 
 @api.post("/promo")
 async def promo(b: PromoIn, u=Depends(auth)):
-    bonus = core.redeem_promo(u["id"], b.code)
+    bonus = await core.redeem_promo_full(u["id"], b.code)
     return {"bonus": bonus}
 
 
@@ -445,18 +406,7 @@ class StatusIn(BaseModel):
 
 @adm.post("/orders/{oid}/status", dependencies=[Depends(admin_auth)])
 async def order_status(oid: int, b: StatusIn):
-    if b.status not in core.STATUS_UZ:
-        raise ApiError(400, "Noto'g'ri holat")
-    o = db.one("SELECT * FROM orders WHERE id=?", (oid,))
-    if not o:
-        raise ApiError(404, "Buyurtma topilmadi")
-    db.ex("UPDATE orders SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (b.status, oid))
-    if b.status in ("canceled", "error"):
-        amt = core.refund_order(oid)
-        if amt:
-            await core.notify(o["user_id"], f"❌ Buyurtma #{oid} bekor qilindi. {core.money(amt)} balansga qaytarildi.")
-    elif b.status == "completed":
-        await core.notify(o["user_id"], f"✅ Buyurtma #{oid} bajarildi: {o['product_name']}")
+    await core.admin_set_order_status(oid, b.status)
     return {"ok": True}
 
 
@@ -540,7 +490,7 @@ async def smm_sync():
     return {"added": added, "updated": updated}
 
 
-SETTING_KEYS = ["markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "card_number", "card_owner", "support_username"]
+SETTING_KEYS = ["markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "sub_channels", "promo_channel", "order_channel", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "stars_daily", "card_number", "card_owner", "support_username"]
 
 
 @adm.get("/settings", dependencies=[Depends(admin_auth)])
@@ -552,7 +502,7 @@ async def settings_get():
 async def settings_set(body: dict):
     for k, v in body.items():
         if k in SETTING_KEYS:
-            if k in ("markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost"):
+            if k in ("markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "stars_daily"):
                 try:
                     if float(v or 0) < 0:
                         raise ValueError
@@ -576,20 +526,23 @@ class PromoCreate(BaseModel):
 @adm.post("/promos", dependencies=[Depends(admin_auth)])
 async def promos_add(b: PromoCreate):
     try:
-        db.ex("INSERT INTO promocodes(code,bonus,max_uses) VALUES(?,?,?)", (b.code.strip().upper(), b.bonus, b.max_uses))
+        pid = db.ex("INSERT INTO promocodes(code,bonus,max_uses) VALUES(?,?,?)", (b.code.strip().upper(), b.bonus, b.max_uses)).lastrowid
     except Exception:
         raise ApiError(400, "Bunday promokod mavjud")
-    return {"ok": True}
+    posted = await core.post_promo(pid)
+    return {"ok": True, "posted": posted}
 
 
 @adm.post("/promos/{pid}/toggle", dependencies=[Depends(admin_auth)])
 async def promos_toggle(pid: int):
     db.ex("UPDATE promocodes SET active=1-active WHERE id=?", (pid,))
+    await core.refresh_promo_post(pid)
     return {"ok": True}
 
 
 @adm.delete("/promos/{pid}", dependencies=[Depends(admin_auth)])
 async def promos_del(pid: int):
+    await core.refresh_promo_post(pid, ended=True)
     db.ex("DELETE FROM promo_uses WHERE promo_id=?", (pid,))
     db.ex("DELETE FROM promocodes WHERE id=?", (pid,))
     return {"ok": True}
@@ -621,15 +574,7 @@ class BroadcastIn(BaseModel):
 
 
 async def _broadcast(text: str):
-    ok = fail = 0
-    for u in db.q("SELECT id FROM users WHERE banned=0"):
-        try:
-            await botapp.bot.send_message(u["id"], text)
-            ok += 1
-        except Exception:
-            fail += 1
-        await asyncio.sleep(0.06)
-    await core.notify_admins(f"📣 Xabar yuborildi: {ok} ta yetdi, {fail} ta yetmadi.")
+    await botapp.broadcast(text)
 
 
 @adm.post("/broadcast", dependencies=[Depends(admin_auth)])
