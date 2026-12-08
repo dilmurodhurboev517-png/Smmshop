@@ -460,7 +460,7 @@ async def order_menu(target):
 
 
 def avail_products(cat: str):
-    return [p for p in db.q("SELECT * FROM products WHERE category=? AND active=1 ORDER BY price_override IS NULL, price_override, name LIMIT 2000", (cat,)) if core.available(p)]
+    return [p for p in db.q("SELECT * FROM products WHERE category=? AND active=1 ORDER BY price_override IS NULL, price_override, CASE WHEN price_override IS NULL THEN name END, id LIMIT 2000", (cat,)) if core.available(p)]
 
 
 def price_text(p) -> str:

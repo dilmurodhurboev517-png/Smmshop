@@ -154,7 +154,7 @@ async def home(u=Depends(auth)):
 
 @api.get("/catalog")
 async def catalog(category: str, u=Depends(auth)):
-    rows = db.q("SELECT * FROM products WHERE category=? AND active=1 ORDER BY price_override IS NULL, price_override, name LIMIT 1500", (category,))
+    rows = db.q("SELECT * FROM products WHERE category=? AND active=1 ORDER BY price_override IS NULL, price_override, CASE WHEN price_override IS NULL THEN name END, id LIMIT 1500", (category,))
     return [core.public_product(p) for p in rows if core.available(p)]
 
 

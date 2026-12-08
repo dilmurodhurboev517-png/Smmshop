@@ -89,6 +89,13 @@ CREATE TABLE IF NOT EXISTS api_log(
 );
 """
 
+GIFTS = [
+    ("🧸 Ayiqcha", 15), ("❤️ Yurak", 15),
+    ("🎁 Gift", 25), ("🌹 Atirgul", 25),
+    ("🎂 Tort", 50), ("💐 Gullar", 50), ("🍾 Sharbat", 50), ("🚀 Raketa", 50),
+    ("🏆 Kubok", 100), ("💎 Diamond", 100), ("💍 Uzuk", 100),
+]
+
 DEFAULTS = {"markup": "20", "min_topup": "5000", "ref_bonus": "100", "markup_number": "10",
             "stars_price": "220", "stars_min": "50", "stars_max": "100000", "stars_daily": "0"}
 
@@ -106,14 +113,17 @@ def init():
         for k, v in DEFAULTS.items():
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
         conn.execute("UPDATE settings SET value='10' WHERE key='markup_number' AND (value IS NULL OR value='')")
-        if conn.execute("SELECT 1 FROM settings WHERE key='gifts_seeded'").fetchone() is None:
+        if conn.execute("SELECT 1 FROM settings WHERE key='gifts_v2'").fetchone() is None:
+            # eski (birinchi) Gift ro'yxatini olib tashlab, yangisini qo'yamiz. 1 Stars = 220 so'm
             for stars in (15, 25, 50, 100):
+                conn.execute("DELETE FROM products WHERE category='gift' AND name=?", (f"🎁 Gift {stars} Stars",))
+            for name, stars in GIFTS:
                 conn.execute(
                     "INSERT INTO products(category,name,provider,price_override,min_qty,max_qty,unit_qty,description)"
                     " VALUES('gift',?, 'manual', ?, 1, 1, 1, ?)",
-                    (f"🎁 Gift {stars} Stars", stars * 220, f"{stars} Stars qiymatidagi sovg'a"),
+                    (f"{name} {stars} stars", stars * 220, f"{stars} Stars qiymatidagi sovg'a"),
                 )
-            conn.execute("INSERT INTO settings(key,value) VALUES('gifts_seeded','1')")
+            conn.execute("INSERT INTO settings(key,value) VALUES('gifts_v2','1')")
 
 
 def q(sql, args=()):
