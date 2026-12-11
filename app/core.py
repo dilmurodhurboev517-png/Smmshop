@@ -5,8 +5,10 @@ import logging
 import math
 import re
 import time
+
+import httpx
 from fastapi import HTTPException
-from . import db, providers
+from . import config, db, design, providers
 
 log = logging.getLogger("shop")
 
@@ -19,6 +21,15 @@ STATUS_UZ = {
     "pending": "Kutilmoqda", "processing": "Jarayonda", "completed": "Bajarildi",
     "partial": "Qisman bajarildi", "canceled": "Bekor qilindi", "error": "Xato",
 }
+
+
+def admin_ids() -> list:
+    """Asosiy adminlar (.env dagi ADMIN_IDS) + bot orqali qo'shilgan adminlar."""
+    ids = list(config.ADMIN_IDS)
+    for r in db.q("SELECT user_id FROM admins"):
+        if r["user_id"] not in ids:
+            ids.append(r["user_id"])
+    return ids
 
 
 class ApiError(HTTPException):
@@ -69,7 +80,11 @@ def total_price(p, qty):
 def cost_total(p, qty) -> int:
     if p["provider"] == "smm":
         return math.ceil(p["cost"] * fnum("usd_rate") * qty / p["unit_qty"])
-    return math.ceil(p["cost"] * qty / p["unit_qty"])
+    c = math.ceil(p["cost"] * qty / p["unit_qty"])
+    if c == 0 and p["category"] == "gift":
+        g = parse_gift(p["name"])
+        c = int(g[2] * fnum("stars_cost", 0)) if g else 0
+    return c
 
 
 def available(p) -> bool:
@@ -148,11 +163,11 @@ def refund_order(oid: int, amount: int | None = None) -> int:
         return amt
 
 
-async def notify(uid: int, text: str):
+async def notify(uid: int, text: str, markup=None):
     from . import botapp
     if botapp.bot:
         try:
-            await botapp.bot.send_message(uid, text)
+            await botapp.bot.send_message(uid, text, reply_markup=markup)
         except Exception as e:
             log.info("notify %s failed: %s", uid, e)
 
@@ -333,7 +348,7 @@ async def prompt_review(oid: int):
     if not botapp.bot or not o or db.one("SELECT 1 x FROM reviews WHERE order_id=?", (oid,)):
         return
     try:
-        await botapp.bot.send_message(o["user_id"], f"⭐ <b>Buyurtma #{oid}</b> bajarildi. Xizmatimizni baholang (majburiy emas):",
+        await botapp.bot.send_message(o["user_id"], design.tx("rate_prompt", o["user_id"], oid=oid),
                                       reply_markup=botapp.rate_kb(oid))
     except Exception as e:
         log.info("review prompt %s: %s", oid, e)
@@ -346,24 +361,33 @@ async def notify_admins_review(rid: int):
         return
     text = (f"⭐ <b>Yangi izoh #{rid}</b>\n{'⭐' * r['rating']} · {html.escape(r['first_name'] or '')} (ID {r['user_id']})\n"
             f"Buyurtma #{r['order_id']}: {html.escape(r['product_name'])}" + (f"\n\n{html.escape(r['comment'])}" if r["comment"] else ""))
-    for a in config.ADMIN_IDS:
+    for a in admin_ids():
         try:
             await botapp.bot.send_message(a, text, reply_markup=botapp.review_admin_kb(rid))
         except Exception as e:
             log.info("review notify %s: %s", a, e)
 
 
-async def notify_admins_payment(pid: int):
-    """Adminlarga to'lov haqida tasdiqlash tugmalari bilan xabar (botda ham, panelda ham tasdiqlash mumkin)."""
+async def notify_admins_payment(pid: int, raw=None):
+    """Adminlarga to'lov haqida chek rasmi va tasdiqlash tugmalari bilan xabar (botda ham, panelda ham tasdiqlash mumkin)."""
     from . import botapp, config
     p = db.one("SELECT p.*, u.username, u.first_name FROM payments p LEFT JOIN users u ON u.id=p.user_id WHERE p.id=?", (pid,))
     if not botapp.bot or not p:
         return
     text = (f"💳 <b>To'lov #{pid}</b>\nMijoz: {html.escape(p['first_name'] or '')} (@{html.escape(p['username'] or '-')}) · ID {p['user_id']}\n"
             f"Summa: <b>{money(p['amount'])}</b>\nIzoh kodi: P{pid}\n\nPul kartaga tushganini tekshirib tasdiqlang.")
-    for a in config.ADMIN_IDS:
+    photo = p["photo"]
+    for a in admin_ids():
         try:
-            await botapp.bot.send_message(a, text, reply_markup=botapp.pay_kb(pid))
+            if photo or raw:
+                from aiogram.types import BufferedInputFile
+                src = photo or BufferedInputFile(raw, filename="chek.jpg")
+                msg = await botapp.bot.send_photo(a, src, caption=text, reply_markup=botapp.pay_kb(pid))
+                if not photo and getattr(msg, "photo", None):
+                    photo = msg.photo[-1].file_id
+                    db.ex("UPDATE payments SET photo=? WHERE id=?", (photo, pid))
+            else:
+                await botapp.bot.send_message(a, text, reply_markup=botapp.pay_kb(pid))
         except Exception as e:
             log.info("admin notify %s: %s", a, e)
 
@@ -375,7 +399,7 @@ async def notify_admins_order(oid: int):
         return
     text = (f"🆕 <b>Buyurtma #{oid}</b> (o'zingiz yetkazasiz)\n{html.escape(o['product_name'])}\nQabul qiluvchi: {html.escape(o['link'] or '')}\n"
             f"Miqdor: {o['quantity']}\nSumma: <b>{money(o['price'])}</b>\nMijoz: {html.escape(o['first_name'] or '')} (@{html.escape(o['username'] or '-')}) · ID {o['user_id']}")
-    for a in config.ADMIN_IDS:
+    for a in admin_ids():
         try:
             await botapp.bot.send_message(a, text, reply_markup=botapp.order_kb(oid))
         except Exception as e:
@@ -384,7 +408,7 @@ async def notify_admins_order(oid: int):
 
 async def notify_admins(text: str):
     from . import config
-    for a in config.ADMIN_IDS:
+    for a in admin_ids():
         await notify(a, text)
 
 
@@ -422,7 +446,8 @@ async def create_order(uid: int, product_id: int, link: str, qty: int):
             refund_order(oid)
             raise ApiError(502, "Xizmat vaqtincha ishlamayapti. Pul balansingizga qaytarildi")
     else:
-        await notify_admins_order(oid)
+        if not (p["category"] == "gift" and await auto_gift(oid)):
+            await notify_admins_order(oid)
     return db.one("SELECT * FROM orders WHERE id=?", (oid,))
 
 
@@ -597,20 +622,34 @@ async def sync_one(o):
         s = str(st.get("status", "")).lower()
         if s == "completed":
             db.ex("UPDATE orders SET status='completed', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
-            await notify(o["user_id"], f"✅ Buyurtma #{oid} bajarildi: {o['product_name']}")
+            await notify(o["user_id"], design.tx("n_order_done", o["user_id"], oid=oid, product=html.escape(o["product_name"])))
             await on_completed(oid)
         elif s in ("canceled", "cancelled", "refunded", "fail", "failed"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             amt = refund_order(oid)
-            await notify(o["user_id"], f"❌ Buyurtma #{oid} bekor qilindi. {money(amt)} balansga qaytarildi.")
+            await notify(o["user_id"], design.tx("n_order_canceled", o["user_id"], oid=oid, amount=money(amt)))
         elif s == "partial":
             remains = int(float(st.get("remains", 0) or 0))
             amt = math.floor(o["price"] * remains / max(o["quantity"], 1))
             db.ex("UPDATE orders SET status='partial', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             amt = refund_order(oid, amt)
-            await notify(o["user_id"], f"⚠️ Buyurtma #{oid} qisman bajarildi. {money(amt)} qaytarildi.")
+            await notify(o["user_id"], design.tx("n_order_partial", o["user_id"], oid=oid, amount=money(amt)))
         elif s in ("in progress", "processing", "pending") and o["status"] != "processing":
             db.ex("UPDATE orders SET status='processing', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
+    elif o["provider"] == "rentzone":
+        st = await providers.rentzone.status(o["provider_order_id"])
+        s = st.get("status")
+        data = json.loads(o["result"] or "{}")
+        if s in ("active", "finished"):
+            data.update(end_at=st.get("end_at"), start_at=st.get("start_at"), connected=st.get("connected", False))
+            db.ex("UPDATE orders SET status='completed', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps(data), oid))
+            from . import botapp
+            await notify(o["user_id"], botapp.nft_active_text(o, data), botapp.nft_manage_kb(oid, data.get("kind", "gift")))
+            await on_completed(oid)
+        elif s == "cancelled":
+            db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
+            amt = refund_order(oid)
+            await notify(o["user_id"], f"❌ NFT ijara #{oid} bajarilmadi. {money(amt)} balansga qaytarildi.")
     elif o["provider"] == "locksmm":
         st = await providers.locksmm.status(o["provider_order_id"])
         state = st.get("state")
@@ -620,7 +659,7 @@ async def sync_one(o):
             if st.get("password"):
                 data["password"] = st["password"]
             db.ex("UPDATE orders SET status='completed', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps(data), oid))
-            await notify(o["user_id"], f"📩 Raqam #{oid} uchun kod keldi: {data['code']}")
+            await notify(o["user_id"], design.tx("n_number_code", o["user_id"], oid=oid, code=html.escape(str(data["code"]))))
             await on_completed(oid)
         elif state in ("canceled", "expired"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
@@ -628,7 +667,7 @@ async def sync_one(o):
                 await notify(o["user_id"], f"❌ Raqam #{oid} muddati tugadi (kod olinmadi). Telegram raqamlari uchun pul qaytarilmaydi.")
             else:
                 amt = refund_order(oid)
-                await notify(o["user_id"], f"❌ Raqam #{oid} bekor bo'ldi. {money(amt)} qaytarildi.")
+                await notify(o["user_id"], design.tx("n_number_canceled", o["user_id"], oid=oid, amount=money(amt)))
     elif o["provider"] == "fivesim":
         res = await providers.fivesim.check(o["provider_order_id"])
         sms = res.get("sms") or []
@@ -641,18 +680,365 @@ async def sync_one(o):
                 await providers.fivesim.finish(o["provider_order_id"])
             except providers.ProviderError:
                 pass
-            await notify(o["user_id"], f"📩 Raqam #{oid} uchun kod keldi: {data['code']}")
+            await notify(o["user_id"], design.tx("n_number_code", o["user_id"], oid=oid, code=html.escape(str(data["code"]))))
             await on_completed(oid)
         elif status in ("CANCELED", "TIMEOUT", "BANNED"):
             db.ex("UPDATE orders SET status='canceled', updated_at=CURRENT_TIMESTAMP WHERE id=?", (oid,))
             amt = refund_order(oid)
-            await notify(o["user_id"], f"❌ Raqam #{oid} bekor bo'ldi. {money(amt)} qaytarildi.")
+            await notify(o["user_id"], design.tx("n_number_canceled", o["user_id"], oid=oid, amount=money(amt)))
+
+
+# ================= GIFT: avtomatik yuborish (botning Stars balansidan) =================
+_GIFT_RE = re.compile(r"^(\S+)\s+(.+?)\s+(\d+)\s*stars?$", re.I)
+GIFT_ALIASES = {"❤️": ("💝", "❤️", "❤"), "❤": ("💝", "❤️", "❤")}
+_gift_cache: dict = {"t": 0, "v": []}
+
+
+def parse_gift(name: str):
+    """'🍾 Sharbat 50 stars' -> ('🍾', 'Sharbat', 50)"""
+    m = _GIFT_RE.match((name or "").strip())
+    return (m.group(1), m.group(2), int(m.group(3))) if m else None
+
+
+async def tg_gifts() -> list:
+    from . import botapp
+    if time.time() - _gift_cache["t"] < 300 and _gift_cache["v"]:
+        return _gift_cache["v"]
+    res = await botapp.bot.get_available_gifts()
+    _gift_cache.update(t=time.time(), v=list(res.gifts))
+    return _gift_cache["v"]
+
+
+async def find_tg_gift(stars: int, emoji: str):
+    want = GIFT_ALIASES.get(emoji, (emoji,))
+    for g in await tg_gifts():
+        em = getattr(getattr(g, "sticker", None), "emoji", None)
+        left = getattr(g, "remaining_count", None)
+        if g.star_count == stars and em in want and (left is None or left > 0):
+            return g
+    return None
+
+
+def resolve_recipient(buyer_id: int, uname: str):
+    """Qabul qiluvchining Telegram ID si: o'zi yoki botga kirgan foydalanuvchi. Aks holda None."""
+    uname = uname.lstrip("@").lower()
+    row = db.one("SELECT id FROM users WHERE id=? AND LOWER(username)=?", (buyer_id, uname)) or \
+        db.one("SELECT id FROM users WHERE LOWER(username)=? AND banned=0", (uname,))
+    return row["id"] if row else None
+
+
+async def auto_gift(oid: int) -> bool:
+    """Gift'ni botning Stars balansidan to'lab, mijozga (yoki u ko'rsatgan odamga) yuboradi."""
+    from . import botapp
+    if (db.get_setting("gift_auto", "1") or "1").strip() == "0" or not botapp.bot:
+        return False
+    o = db.one("SELECT * FROM orders WHERE id=?", (oid,))
+    g = parse_gift(o["product_name"]) if o else None
+    if not g:
+        return False
+    rid = resolve_recipient(o["user_id"], o["link"] or "")
+    if rid is None:
+        await notify_admins(f"ℹ️ Gift #{oid}: {html.escape(o['link'] or '')} botga kirmagan, avtomatik yuborib bo'lmaydi. Qo'lda yuboring.")
+        return False
+    try:
+        tg = await find_tg_gift(g[2], g[0])
+        if not tg:
+            await notify_admins(f"⚠️ Gift #{oid} ({html.escape(o['product_name'])}): Telegram'da mos gift topilmadi yoki tugagan. Qo'lda yuboring.")
+            return False
+        await botapp.bot.send_gift(gift_id=tg.id, user_id=rid)
+    except Exception as e:
+        log.warning("auto gift %s: %s", oid, e)
+        await notify_admins(f"⚠️ Gift #{oid} avtomatik yuborilmadi: {html.escape(str(e)[:160])}\nBotning Stars balansini tekshiring. Buyurtma kutmoqda.")
+        return False
+    db.ex("UPDATE orders SET status='completed', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps({"auto": True, "gift_id": str(tg.id), "to": rid}), oid))
+    await notify(o["user_id"], design.tx("n_gift_sent", o["user_id"], product=html.escape(o["product_name"]), target=html.escape(o["link"] or "")))
+    await on_completed(oid)
+    return True
+
+
+# ================= Telegram username tekshiruvi =================
+_uname_cache: dict = {}
+
+
+async def lookup_username(raw: str) -> dict:
+    """t.me sahifasi orqali username kimniki ekanini aniqlaydi (ism va rasm)."""
+    try:
+        uname = norm_username(raw).lstrip("@")
+    except ApiError:
+        return {"status": "invalid"}
+    hit = _uname_cache.get(uname.lower())
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as c:
+            r = await c.get(f"https://t.me/{uname}")
+        if r.status_code != 200:
+            return {"status": "error"}
+        page = r.text
+    except Exception:
+        return {"status": "error"}
+
+    def meta(prop):
+        m = re.search(r'<meta property="%s" content="(.*?)"' % prop, page, re.S)
+        return html.unescape(m.group(1)).strip() if m else ""
+
+    title, photo = meta("og:title"), meta("og:image")
+    if not title or title.startswith("Telegram: Contact @") or title.strip() == "Telegram":
+        res = {"status": "notfound", "username": "@" + uname}
+    elif re.search(r'tgme_page_extra[^>]*>[^<]*\b(subscribers|members)\b', page, re.I):
+        res = {"status": "channel", "name": title, "username": "@" + uname}
+    elif uname.lower().endswith("bot") and re.search(r'Start Bot|tgme_action_button_new', page):
+        res = {"status": "bot", "name": title, "username": "@" + uname}
+    else:
+        res = {"status": "found", "name": title, "username": "@" + uname,
+               "photo": "" if (not photo or "t_logo" in photo) else photo}
+    _uname_cache[uname.lower()] = (time.time(), res)
+    return res
+
+
+# ================= NFT ijara (rentzone.uz) =================
+NFT_CATS = {"gift": "🎁 NFT Gift", "username": "🆔 NFT Username", "number": "📞 NFT Raqam"}
+
+
+def nft_markup() -> float:
+    v = (db.get_setting("markup_nft", "") or "").strip()
+    try:
+        return float(v) if v != "" else 10.0
+    except ValueError:
+        return 10.0
+
+
+def nft_sale(cost: int) -> int:
+    return math.ceil(cost * (1 + nft_markup() / 100))
+
+
+def rz_error(e) -> "ApiError":
+    code = (e.data or {}).get("code", "")
+    msgs = {"days": "Kunlar soni bu mahsulot uchun ruxsat etilgan oraliqda emas", "not_found": "Mahsulot yoki buyurtma topilmadi",
+            "busy": "Bu mahsulot hozir band bo'lib qoldi", "price_changed": "Narx o'zgardi. Qayta urinib ko'ring",
+            "link": "Havola noto'g'ri yoki eskirgan. Fragment'dan yangisini nusxalang",
+            "code_not_ready": "Kod hali kelmadi. Raqamni Telegram'ga kiriting va bir necha soniyadan keyin qayta urining",
+            "state": "Bu buyurtma hozir bu amal uchun mos emas", "limit": "Buyurtma chegarasi oshib ketdi"}
+    if code in msgs:
+        return ApiError(409 if code in ("busy", "price_changed", "state", "code_not_ready") else 400, msgs[code])
+    return ApiError(502, "NFT ijara xizmati vaqtincha ishlamayapti")
+
+
+def _nft_view(it: dict) -> dict:
+    return {"id": it["id"], "category": it.get("category"), "name": it.get("name"), "collection": it.get("collection", ""),
+            "image": it.get("image", ""), "attributes": it.get("attributes") or {}, "price": nft_sale(int(it.get("price", 0))),
+            "min_days": it.get("min_days", 1), "max_days": it.get("max_days", 30), "available": it.get("available", True)}
+
+
+async def nft_categories() -> list:
+    try:
+        return [{"category": c["category"], "name": NFT_CATS.get(c["category"], c.get("name")), "count": c.get("count", 0)}
+                for c in await providers.rentzone.categories()]
+    except providers.ProviderError as e:
+        raise rz_error(e)
+
+
+async def nft_items(category: str, search: str = "", page: int = 1, limit: int = 8) -> dict:
+    try:
+        d = await providers.rentzone.items(category=category if category in NFT_CATS else None, search=(search or None),
+                                           sort="price_asc", page=max(1, page), limit=limit)
+    except providers.ProviderError as e:
+        raise rz_error(e)
+    return {"items": [_nft_view(i) for i in d.get("items", [])], "page": d.get("page", 1), "pages": d.get("pages", 1), "total": d.get("total", 0)}
+
+
+async def nft_item(item_id: int) -> dict:
+    try:
+        return _nft_view(await providers.rentzone.item(item_id))
+    except providers.ProviderError as e:
+        raise rz_error(e)
+
+
+async def nft_quote(days: int, item_id: int = None, order: int = None) -> dict:
+    try:
+        d = await providers.rentzone.price(days, id=item_id, order=order)
+    except providers.ProviderError as e:
+        raise rz_error(e)
+    return {"days": days, "api_price": int(d["price"]), "price": nft_sale(int(d["price"]))}
+
+
+def _nft_order_json(o) -> dict:
+    try:
+        return json.loads(o["result"] or "{}")
+    except Exception:
+        return {}
+
+
+async def nft_rent(uid: int, item_id: int, days: int):
+    it = await nft_item(item_id)
+    if not it.get("available", True):
+        raise ApiError(409, "Bu mahsulot hozir band")
+    if days < it["min_days"] or days > it["max_days"]:
+        raise ApiError(400, f"Kunlar soni {it['min_days']} – {it['max_days']} oralig'ida bo'lsin")
+    q = await nft_quote(days, item_id=item_id)
+    price = q["price"]
+    with db.lock:
+        c = db.ex("UPDATE users SET balance=balance-? WHERE id=? AND balance>=?", (price, uid, price))
+        if c.rowcount == 0:
+            raise ApiError(402, "Balans yetarli emas. Hisobni to'ldiring")
+        oid = db.ex(
+            "INSERT INTO orders(user_id,product_name,category,provider,link,quantity,price,cost,status,result)"
+            " VALUES(?,?,'nft','rentzone',?,?,?,?, 'pending', ?)",
+            (uid, f"{it['name']} · {days} kun", str(item_id), days, price, q["api_price"],
+             json.dumps({"kind": it["category"], "item": it["name"], "days": days})),
+        ).lastrowid
+        db.ex("INSERT INTO balance_log(user_id,delta,reason) VALUES(?,?,?)", (uid, -price, f"NFT ijara #{oid}"))
+    try:
+        res = await providers.rentzone.rent(item_id, days, int(q["api_price"] * 1.03) + 1)
+    except providers.ProviderError as e:
+        d = e.data or {}
+        if d.get("code") == "network":
+            # Javob kelmadi: buyurtma berilgan bo'lishi mumkin. Qayta yubormaymiz, pulni qaytarmaymiz — admin tekshiradi.
+            await notify_admins(f"⚠️ NFT ijara #{oid}: RentZone javob bermadi. RentZone «orders» da tekshirib, kerak bo'lsa qo'lda hal qiling.")
+            raise ApiError(202, "Buyurtma tekshirilmoqda. Natija «Buyurtmalar» da ko'rinadi, qayta bosmang")
+        db.ex("UPDATE orders SET status='error', result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (json.dumps({"error": str(e)[:150]}), oid))
+        refund_order(oid)
+        if d.get("code") in ("insufficient_funds", "invalid_key", "blocked", "api_disabled"):
+            await notify_admins(f"⚠️ RentZone xatosi: {html.escape(str(e))}. RentZone balansini tekshiring.")
+        err = rz_error(e)
+        raise ApiError(err.status_code, err.detail + ". Pul balansingizga qaytarildi")
+    data = _nft_order_json(db.one("SELECT * FROM orders WHERE id=?", (oid,)))
+    db.ex("UPDATE orders SET provider_order_id=?, status='processing', cost=?, result=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+          (str(res["order"]), int(res.get("charged", q["api_price"])), json.dumps(data), oid))
+    return db.one("SELECT * FROM orders WHERE id=?", (oid,))
+
+
+def _nft_owned(uid: int, oid: int):
+    o = db.one("SELECT * FROM orders WHERE id=? AND user_id=? AND provider='rentzone'", (oid, uid))
+    if not o:
+        raise ApiError(404, "Buyurtma topilmadi")
+    return o
+
+
+async def nft_connect(uid: int, oid: int, link: str):
+    o = _nft_owned(uid, oid)
+    link = (link or "").strip()
+    if not link.startswith("tc://"):
+        raise ApiError(400, "Havola «tc://» bilan boshlanishi kerak (Fragment'dagi Connect TON → Copy Link)")
+    try:
+        await providers.rentzone.connect(o["provider_order_id"], link)
+    except providers.ProviderError as e:
+        raise rz_error(e)
+
+
+async def nft_code(uid: int, oid: int) -> str:
+    o = _nft_owned(uid, oid)
+    try:
+        d = await providers.rentzone.code(o["provider_order_id"])
+    except providers.ProviderError as e:
+        raise rz_error(e)
+    return str(d.get("code", ""))
+
+
+async def nft_extend(uid: int, oid: int, days: int):
+    o = _nft_owned(uid, oid)
+    if o["status"] != "completed":
+        raise ApiError(400, "Uzaytirish faqat faol ijara uchun")
+    q = await nft_quote(days, order=int(o["provider_order_id"]))
+    price = q["price"]
+    with db.lock:
+        c = db.ex("UPDATE users SET balance=balance-? WHERE id=? AND balance>=?", (price, uid, price))
+        if c.rowcount == 0:
+            raise ApiError(402, "Balans yetarli emas. Hisobni to'ldiring")
+        eid = db.ex(
+            "INSERT INTO orders(user_id,product_name,category,provider,link,quantity,price,cost,status)"
+            " VALUES(?,?,'nft','rentzone_ext',?,?,?,?, 'completed')",
+            (uid, f"Uzaytirish #{oid} · +{days} kun", str(oid), days, price, q["api_price"]),
+        ).lastrowid
+        db.ex("INSERT INTO balance_log(user_id,delta,reason) VALUES(?,?,?)", (uid, -price, f"NFT uzaytirish #{eid}"))
+    try:
+        await providers.rentzone.extend(o["provider_order_id"], days, int(q["api_price"] * 1.03) + 1)
+    except providers.ProviderError as e:
+        if (e.data or {}).get("code") == "network":
+            await notify_admins(f"⚠️ NFT uzaytirish #{eid} (ijara #{oid}): RentZone javob bermadi. Tekshiring.")
+            raise ApiError(202, "So'rov tekshirilmoqda. Qayta bosmang")
+        db.ex("UPDATE orders SET status='error' WHERE id=?", (eid,))
+        refund_order(eid)
+        err = rz_error(e)
+        raise ApiError(err.status_code, err.detail + ". Pul balansingizga qaytarildi")
+    data = _nft_order_json(o)
+    data["days"] = int(data.get("days", 0)) + days
+    db.ex("UPDATE orders SET result=? WHERE id=?", (json.dumps(data), oid))
+    return eid
+
+
+# ================= Offerta va qo'llanma (admin tahrirlay oladi) =================
+DEFAULT_OFFER = """OMMAVIY OFERTA
+
+1. Umumiy qoidalar
+1.1. Ushbu oferta «Ismoil SMM Shop» (keyingi o'rinlarda — Xizmat) taqdim etadigan raqamli xizmatlardan foydalanish shartlarini belgilaydi.
+1.2. Bot yoki Mini App'dan foydalanish ushbu shartlarga rozilik bildirishni anglatadi.
+
+2. Xizmatlar
+2.1. Xizmat SMM xizmatlari, virtual raqamlar, NFT ijarasi, Telegram Stars, Premium va Gift sotishni o'z ichiga oladi.
+2.2. Xizmatlarning bir qismi uchinchi tomon provayderlar orqali bajariladi, bajarilish muddati ularga bog'liq.
+
+3. Hisob va to'lov
+3.1. Buyurtmalar foydalanuvchi balansidan to'lanadi. Balans karta o'tkazmasi orqali to'ldiriladi: to'lovdan so'ng chek (skrinshot) yuboriladi va admin tasdiqlagach mablag' balansga tushadi.
+3.2. To'lov faqat haqiqiy o'tkazma bo'lganda tasdiqlanadi. Soxta chek yuborgan hisob ogohlantirishsiz bloklanadi.
+3.3. Balansdagi mablag' xizmatlar uchun ishlatiladi. Balansdagi pulni qaytarish masalasi admin bilan alohida kelishiladi.
+
+4. Buyurtmalar va pulni qaytarish
+4.1. Buyurtma bajarilmasa yoki bekor bo'lsa, buyurtma summasi balansga avtomatik qaytariladi.
+4.2. To'liq bajarilgan buyurtma uchun pul qaytarilmaydi.
+4.3. Telegram raqamlarini bekor qilib bo'lmaydi va ular uchun pul qaytarilmaydi. Boshqa tarmoq raqamlarida SMS kelmasa, pul qaytariladi.
+4.4. Boshlangan NFT ijarasini bekor qilib bo'lmaydi va to'lov qaytarilmaydi. Muddat tugagach NFT egasiga qaytadi.
+4.5. Havola, @username yoki boshqa ma'lumot noto'g'ri kiritilsa, javobgarlik foydalanuvchida.
+
+5. Taqiqlar
+5.1. Xizmatdan qonunga zid maqsadlarda foydalanish taqiqlanadi.
+5.2. Suiiste'mol qilgan foydalanuvchi bloklanishi mumkin.
+
+6. Javobgarlik
+6.1. Xizmat Telegram, Fragment yoki TON Foundation bilan bog'liq emas.
+6.2. Uchinchi tomon xizmatlaridagi uzilishlar sababli kechikishlar bo'lishi mumkin; bajarilmagan buyurtmalar uchun pul qaytariladi.
+6.3. Telegram qoidalari o'zgarsa, ba'zi xizmatlar cheklanishi yoki to'xtatilishi mumkin.
+
+7. Maxfiylik
+7.1. Faqat Telegram ID, ism, username va buyurtma ma'lumotlari saqlanadi. Ular uchinchi shaxslarga berilmaydi (qonun talab qilgan hollar bundan mustasno).
+
+8. Aloqa va o'zgartirishlar
+8.1. Savollar uchun «Yordam» bo'limi orqali murojaat qiling.
+8.2. Shartlar o'zgartirilishi mumkin; yangi tahrir e'lon qilingan paytdan kuchga kiradi."""
+
+DEFAULT_GUIDE = """QO'LLANMA
+
+1. Hisobni to'ldirish
+«Hisobni to'ldirish» bo'limida summani kiriting. Ko'rsatilgan kartaga aynan shu summani o'tkazing, izohga to'lov kodini yozing. Keyin «To'lov qildim» ni bosib, chekning skrinshotini yuboring. Admin tekshirib tasdiqlagach, pul balansingizga tushadi.
+
+2. Buyurtma berish (SMM)
+Platformani va xizmatni tanlang, havolani va miqdorni kiriting, narxni ko'rib buyurtmani tasdiqlang. Bajarilgach sizga xabar keladi.
+
+3. Raqam olish
+Xizmat va davlatni tanlang. Raqam olingach, kod «Buyurtmalarim» bo'limida ko'rinadi va sizga xabar keladi. SMS kelmasa (Telegram raqamlaridan tashqari), pul qaytariladi.
+
+4. Stars, Premium va Gift
+@username kiriting va «Tekshirish» tugmasini bosing — pastda kimniki ekani ko'rinadi. To'g'ri bo'lsa, tasdiqlang. Gift imkon bo'lsa avtomatik yuboriladi, Stars va Premiumni admin yetkazadi.
+
+5. NFT ijara
+NFT gift, username yoki +888 raqamni kunlik ijaraga olasiz. Ijara boshlangach: gift va username uchun Fragment'dan «Connect TON» havolasini yuborib ulaysiz; raqam uchun Telegram'da raqamni kiritib, «Kod olish» ni bosasiz. Muddat tugamasidan oldin uzaytirishingiz mumkin.
+
+6. Referal va promokod
+Do'stlaringizni havola orqali taklif qiling — har biri uchun bonus olasiz. Promokodni «Profil» yoki bot ichidagi «Mening hisobim» bo'limida kiriting.
+
+7. Yordam
+Muammo bo'lsa, «Yordam» orqali yozing — admin javobini botga yuboradi."""
+
+
+def docs() -> dict:
+    return {"offer": db.get_setting("offer_text", "").strip() or DEFAULT_OFFER,
+            "guide": db.get_setting("guide_text", "").strip() or DEFAULT_GUIDE}
 
 
 async def sync_orders():
     rows = db.q(
         "SELECT * FROM orders WHERE status IN ('pending','processing') AND provider_order_id IS NOT NULL"
-        " AND provider IN ('smm','fivesim','locksmm') ORDER BY id LIMIT 200"
+        " AND provider IN ('smm','fivesim','locksmm','rentzone') ORDER BY id LIMIT 200"
     )
     for o in rows:
         try:
@@ -728,7 +1114,7 @@ async def apply_referral(uid: int, ref_id: int):
         if c.rowcount == 0:
             return None
         adjust_balance(ref_id, bonus, f"Referal: {uid}")
-    await notify(ref_id, f"👥 Sizning havolangiz orqali yangi do'st keldi! Balansingizga {money(bonus)} qo'shildi.")
+    await notify(ref_id, design.tx("n_ref_joined", ref_id, bonus=money(bonus)))
     return ref_id
 
 
@@ -746,7 +1132,7 @@ async def notify_admins_ticket(tid: int):
     t = db.one("SELECT * FROM tickets WHERE id=?", (tid,))
     if not botapp.bot or not t:
         return
-    for a in config.ADMIN_IDS:
+    for a in admin_ids():
         try:
             await botapp.send_ticket(a, t)
         except Exception as e:
@@ -758,8 +1144,7 @@ async def answer_ticket(tid: int, text: str):
     if not t:
         raise ApiError(404, "Murojaat topilmadi")
     db.ex("UPDATE tickets SET status='answered', answer=?, answered_at=CURRENT_TIMESTAMP WHERE id=?", (text, tid))
-    await notify(t["user_id"], f"📩 <b>Admin javobi</b> (murojaat #{tid})\n\n{html.escape(text)}\n\n"
-                               "Yana savolingiz bo'lsa, «☎️ Murojaat» tugmasidan yozing.")
+    await notify(t["user_id"], design.tx("n_ticket_answer", t["user_id"], tid=tid, text=html.escape(text)))
 
 
 def create_payment(uid: int, amount: int) -> dict:
@@ -776,11 +1161,15 @@ def create_payment(uid: int, amount: int) -> dict:
     return {"id": pid, "amount": amount, "card_number": card, "card_owner": db.get_setting("card_owner"), "code": f"P{pid}"}
 
 
-async def submit_payment(uid: int, pid: int, note: str = ""):
-    c = db.ex("UPDATE payments SET status='submitted', note=? WHERE id=? AND user_id=? AND status='pending'", (note, pid, uid))
+async def submit_payment(uid: int, pid: int, note: str = "", photo=None, raw=None):
+    """To'lov tekshiruvga faqat chek skrinshoti bilan yuboriladi (photo=Telegram file_id yoki raw=rasm baytlari)."""
+    if not photo and not raw:
+        raise ApiError(400, "To'lov chekining skrinshotini yuboring")
+    c = db.ex("UPDATE payments SET status='submitted', note=?, photo=COALESCE(?, photo) WHERE id=? AND user_id=? AND status='pending'",
+              (note, photo, pid, uid))
     if c.rowcount == 0:
         raise ApiError(400, "To'lov topilmadi yoki allaqachon yuborilgan")
-    await notify_admins_payment(pid)
+    await notify_admins_payment(pid, raw)
 
 
 async def admin_set_order_status(oid: int, status: str):
@@ -793,9 +1182,9 @@ async def admin_set_order_status(oid: int, status: str):
     if status in ("canceled", "error"):
         amt = refund_order(oid)
         if amt:
-            await notify(o["user_id"], f"❌ Buyurtma #{oid} bekor qilindi. {money(amt)} balansga qaytarildi.")
+            await notify(o["user_id"], design.tx("n_order_canceled", o["user_id"], oid=oid, amount=money(amt)))
     elif status == "completed":
-        await notify(o["user_id"], f"✅ Buyurtma #{oid} bajarildi: {o['product_name']}")
+        await notify(o["user_id"], design.tx("n_order_done", o["user_id"], oid=oid, product=html.escape(o["product_name"])))
         await on_completed(oid)
 
 
@@ -869,7 +1258,7 @@ async def approve_payment(pid: int):
             raise ApiError(400, "To'lov allaqachon ko'rib chiqilgan")
         db.ex("UPDATE payments SET status='approved', checked_at=CURRENT_TIMESTAMP WHERE id=?", (pid,))
         adjust_balance(p["user_id"], p["amount"], f"To'lov #{pid}")
-    await notify(p["user_id"], f"✅ To'lov #{pid} tasdiqlandi. Balansingizga {money(p['amount'])} qo'shildi.")
+    await notify(p["user_id"], design.tx("n_approved", p["user_id"], pid=pid, amount=money(p["amount"])))
 
 
 async def reject_payment(pid: int):
@@ -877,4 +1266,4 @@ async def reject_payment(pid: int):
     if not p or p["status"] not in ("pending", "submitted"):
         raise ApiError(400, "To'lov allaqachon ko'rib chiqilgan")
     db.ex("UPDATE payments SET status='rejected', checked_at=CURRENT_TIMESTAMP WHERE id=?", (pid,))
-    await notify(p["user_id"], f"❌ To'lov #{pid} rad etildi. Savollar bo'lsa, yordam xizmatiga yozing.")
+    await notify(p["user_id"], design.tx("n_rejected", p["user_id"], pid=pid))

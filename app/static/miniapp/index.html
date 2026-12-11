@@ -87,6 +87,20 @@ textarea{resize:none}
 .rv .h{display:flex;justify-content:space-between;gap:8px;align-items:center}.rv .s{color:var(--sun);letter-spacing:1px}
 .avg{display:flex;align-items:center;gap:16px;background:linear-gradient(135deg,#27337a,#141a42 70%);border-radius:22px;padding:18px;margin-bottom:14px;color:#eef1ff}
 :root[data-theme=light] .avg{background:linear-gradient(135deg,#4a63f5,#2a3bb8)}.avg b{font-size:44px;color:#ffc857;letter-spacing:-1px}
+
+.faq{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:8px;overflow:hidden}
+.faq summary{padding:14px 16px;font-weight:700;cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:10px}
+.faq summary::-webkit-details-marker{display:none}.faq summary:after{content:"+";font-size:20px;color:var(--acc);line-height:1}
+.faq[open] summary:after{content:"–"}.faq div{padding:0 16px 14px;color:var(--mut);line-height:1.5;font-size:14px}
+.helphero{display:flex;align-items:center;gap:14px;color:#fff;padding:18px;border-radius:22px;background:linear-gradient(135deg,#4a63f5,#2a3bb8 70%)}
+.helphero .hh{font-size:38px;line-height:1}
+.mrow{display:flex;align-items:center;gap:12px;padding:15px 4px;border-bottom:1px solid var(--line);cursor:pointer;font-weight:700}
+.mrow:last-child{border:0}.mrow i{font-style:normal;font-size:22px}.mrow span{margin-left:auto;color:var(--mut);font-size:22px}
+.who{display:flex;align-items:center;gap:12px;background:var(--panel2);border:1px solid var(--ok);border-radius:14px;padding:10px 12px;margin-top:10px}
+.who img,.who .av{width:46px;height:46px;border-radius:50%;object-fit:cover;flex:none;display:grid;place-items:center;font-size:22px;background:var(--panel)}
+.who.bad{border-color:var(--bad)}.who.warn{border-color:var(--sun)}.who .okc{margin-left:auto;color:var(--ok);font-weight:800;font-size:22px}
+.drop{display:grid;place-items:center;min-height:120px;border:2px dashed var(--line);border-radius:16px;padding:12px;cursor:pointer;color:var(--mut);font-weight:700;text-align:center}
+.doc{margin:8px 0;line-height:1.55;color:var(--tx);font-size:14.5px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -118,7 +132,7 @@ async function api(path, body) {
   });
   const d = await r.json().catch(() => ({}));
   if (r.status === 403 && d.detail && d.detail.code === 'subscribe') { showSub(d.detail.channels || []); return new Promise(() => {}); }
-  if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : "Xatolik yuz berdi");
+  if (!r.ok || r.status === 202) throw new Error(typeof d.detail === 'string' ? d.detail : "Xatolik yuz berdi");
   return d;
 }
 let tt;
@@ -171,6 +185,7 @@ async function vHome() {
       ${tile('g', '🎁', 'Gift', c.gift, "push(vList,'gift','Gift')")}
       ${tile('p', '💎', 'Telegram Premium', c.premium, "push(vList,'premium','Telegram Premium')")}
       <div class="tile wide ${c.stars ? '' : 'off'}" onclick="${c.stars ? "push(vStars)" : "toast('Hozircha mavjud emas')"}"><div class="ic">⭐</div><div><b>Telegram Stars</b><br><span class="small mut">${c.stars ? 'Mavjud' : 'Tez orada'}</span></div></div>
+      <div class="tile wide ${c.nft ? '' : 'off'}" onclick="${c.nft ? "push(vNft)" : "toast('Hozircha mavjud emas')"}"><div class="ic">🖼</div><div><b>NFT ijara</b><br><span class="small mut">${c.nft ? 'Gift · Username · Raqam' : 'Tez orada'}</span></div></div>
     </div>`);
   } catch (e) { view(`<div class="empty">${esc(e.message)}</div>`); }
 }
@@ -199,6 +214,7 @@ function orderSheet(id) {
     ${p.description && !manual ? `<div class="small mut">${esc(p.description)}</div>` : ''}
     <label>${manual ? "Qabul qiluvchi Telegram username (@username)" : 'Havola'}</label>
     <input id="lnk" placeholder="${manual ? '@username' : 'https://...'}" autocomplete="off">
+    ${manual ? `<button class="btn sec block" style="margin-top:8px" onclick="checkUser('lnk','who')">🔍 Tekshirish</button><div id="who"></div>` : ''}
     ${manual ? '' : `<label>Miqdor (${p.min} – ${p.max})</label><input id="qty" type="number" inputmode="numeric" value="${p.min}">`}
     <div style="display:flex;justify-content:space-between;margin:16px 0 12px"><span class="mut">Jami</span><b id="tot" style="color:var(--sun);font-size:20px"></b></div>
     <button class="btn block" id="go">Buyurtma berish</button>`);
@@ -221,6 +237,7 @@ async function vStars() {
   <div class="hero"><svg viewBox="0 0 100 96"><defs><linearGradient id="gs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe27a"/><stop offset="1" stop-color="#f0a30a"/></linearGradient></defs><polygon points="50,4 62,36 96,38 69,59 79,92 50,73 21,92 31,59 4,38 38,36" fill="url(#gs)" stroke="#ffd25a" stroke-width="3" stroke-linejoin="round"/></svg><div><b>Telegram Stars</b><span>Telegram ichidagi token</span></div></div>
   <label style="margin-top:0">Username</label>
   <div class="pf"><i>@</i><input id="su" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <button class="btn sec block" style="margin-top:8px" onclick="checkUser('su','who')">🔍 Tekshirish</button><div id="who"></div>
   <div style="margin:22px 0 10px" class="mut">1 Stars narxi: <b style="color:var(--sun)">${money(cfg.price)}</b></div>
   <div class="pf"><i>★</i><input id="sq" type="number" inputmode="numeric" placeholder="${cfg.min} – ${cfg.max}"></div>
   <div class="chips" style="margin-top:12px">${[50, 100, 200, 500, 1000, 2000].filter(v => v >= cfg.min && v <= cfg.max).map(v => `<div class="chip" data-v="${v}">${v}</div>`).join('')}</div>
@@ -282,10 +299,10 @@ async function vTopup() {
 }
 function showPay(p) {
   $('#pay').innerHTML = `<div class="card"><div class="mut small">Quyidagi kartaga <b>${money(p.amount)}</b> o'tkazing</div><div class="big" style="margin:10px 0 4px" onclick="copy('${esc(p.card_number)}')">${esc(p.card_number)}</div><div class="mut small">${esc(p.card_owner)} · bosib nusxalang</div>
-  <div class="small" style="margin:12px 0">O'tkazma izohiga <b>${p.code}</b> deb yozing. To'lovdan so'ng tugmani bosing — admin tekshirib, balansni to'ldiradi.</div>
+  <div class="small" style="margin:12px 0">O'tkazma izohiga <b>${p.code}</b> deb yozing. To'lovdan so'ng «To'lov qildim» ni bosib, <b>chek skrinshotini</b> yuklang — admin tekshirib, balansni to'ldiradi.</div>
   <button class="btn block" onclick="submitPay(${p.id})">To'lov qildim</button></div>`;
 }
-async function submitPay(id) { try { await api(`/payments/${id}/submit`, {note: ''}); toast("Tekshiruvga yuborildi ✅"); $('#pay').innerHTML = ''; loadPay(); } catch (e) { fail(e); } }
+function submitPay(id) { receiptSheet(id); }
 async function loadPay() {
   try {
     const ps = await api('/payments'); const el = $('#ph'); if (!el) return;
@@ -303,7 +320,7 @@ async function vProfile() {
     <div style="margin-top:14px" class="mut small">Joriy balans</div><div style="font-size:26px;font-weight:800;color:var(--sun)">${money(me.balance)}</div></div>
     <div class="card"><label style="margin-top:0">Promokod</label><div style="display:flex;gap:8px"><input id="pc" placeholder="PROMOKOD" style="text-transform:uppercase"><button class="btn" id="pb">Kiritish</button></div></div>
     ${me.ref_link && me.ref_bonus > 0 ? `<div class="refbn" style="margin:0 0 12px" onclick="push(vReferral)"><span>👥</span><div><b>Referal</b><div class="small mut">${me.ref_count} ta do'st · har biri uchun +${money(me.ref_bonus)}</div></div><i>›</i></div>` : ''}
-    <button class="btn sec block" style="margin-bottom:12px" onclick="helpSheet('${esc(me.support)}')">🆘 Yordam</button>
+    <div class="card" style="padding:2px 16px;margin-bottom:12px"><div class="mrow" onclick="push(vHelp)"><i>🆘</i>Yordam<span>›</span></div><div class="mrow" onclick="push(vDoc,'guide')"><i>📚</i>Qo'llanma<span>›</span></div><div class="mrow" onclick="push(vDoc,'offer')"><i>📜</i>Offerta<span>›</span></div></div>
     ${me.ai ? `<div class="card"><label style="margin-top:0">AI yordamchi</label><div style="display:flex;gap:8px"><input id="aq" placeholder="Savol yozing"><button class="btn" id="ab">So'rash</button></div><div id="aa" class="small" style="margin-top:10px"></div></div>` : ''}
     <h2>Buyurtmalarim</h2><div id="ol">${skel(3)}</div>
     <h2>To'lovlar tarixi</h2><div id="ph">${skel(1)}</div>`);
@@ -323,9 +340,14 @@ async function loadOrders() {
         extra = `<div style="margin-top:8px"><b onclick="copy('${esc(o.number.phone)}')">${esc(o.number.phone || '')}</b> · ${o.number.code ? 'Kod: <b style="color:var(--ok)">' + esc(o.number.code) + '</b>' + (o.number.password ? ' · Parol: <b>' + esc(o.number.password) + '</b>' : '') : '<span class="mut">kod kutilmoqda...</span>'}</div>`;
         if (!o.number.code && o.status === 'processing' && o.number.type !== 'telegram') extra += `<button class="btn bad" style="margin-top:8px;padding:8px 14px" onclick="cancelNum(${o.id})">Bekor qilish</button>`;
       }
+      if (o.nft) {
+        const left = o.nft.end_at ? nftLeft(o.nft.end_at) : '';
+        extra += `<div class="small mut" style="margin-top:6px">${left ? '⏳ ' + left + ' qoldi' : ''}${o.nft.connected ? ' · ✅ ulangan' : ''}</div>`;
+        if (o.status === 'completed') extra += `<div style="display:flex;gap:8px;margin-top:8px">${o.nft.kind === 'number' ? `<button class="btn" style="padding:9px 14px" onclick="nftCode(${o.id})">🔑 Kod olish</button>` : `<button class="btn" style="padding:9px 14px" onclick="nftConnect(${o.id})">🔗 Ulash</button>`}<button class="btn sec" style="padding:9px 14px" onclick="nftExtend(${o.id})">⏳ Uzaytirish</button></div>`;
+      }
       if (o.can_review) extra += `<button class="btn sun" style="margin-top:8px;padding:9px 14px" onclick="reviewSheet(${o.id})">⭐ Izoh qoldirish</button>`;
       return `<div class="card" style="padding:12px 14px"><div style="display:flex;justify-content:space-between;gap:10px"><b>#${o.id} · ${esc(o.name)}</b><span class="st ${o.status}">${esc(o.status_text)}</span></div>
-      <div class="small mut" style="margin-top:4px">${o.category === 'number' ? '' : esc(o.link || '') + (o.quantity > 1 ? ' · ' + o.quantity + ' ta' : '') + ' · '}${money(o.price)}</div>${extra}</div>`;
+      <div class="small mut" style="margin-top:4px">${(o.category === 'number' || o.category === 'nft') ? '' : esc(o.link || '') + (o.quantity > 1 ? ' · ' + o.quantity + ' ta' : '') + ' · '}${money(o.price)}</div>${extra}</div>`;
     }).join('') : '<div class="empty">Hali buyurtmalar yo\'q</div>';
   } catch (e) {}
 }
@@ -369,18 +391,185 @@ function reviewSheet(oid) {
     catch (e) { fail(e); } finally { $('#rs').disabled = false; }
   };
 }
-function helpSheet(sup) {
-  sheet(`<h2 style="margin-top:0">🆘 Yordam</h2><div class="small mut" style="margin-bottom:12px">Muammo yoki savolingizni yozing. Admin javobini Telegram botga yuboradi.</div>
-  <textarea id="hm" rows="5" maxlength="800" placeholder="Masalan: to'lov qildim, balansga tushmadi..."></textarea>
-  <button class="btn block" id="hs" style="margin-top:12px">Yuborish</button>
-  ${sup ? `<button class="btn sec block" style="margin-top:8px" onclick="tg?tg.openTelegramLink('https://t.me/${sup}'):window.open('https://t.me/${sup}')">👤 Admin bilan to'g'ridan-to'g'ri yozish</button>` : ''}`);
+const NFTC = {gift: '🎁 NFT Gift', username: '🆔 NFT Username', number: '📞 NFT Raqam'};
+function nftLeft(ts) {
+  const s = Math.floor(ts - Date.now() / 1000);
+  if (s <= 0) return 'tugagan';
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600);
+  return d ? `${d} kun ${h} soat` : `${h} soat ${Math.floor((s % 3600) / 60)} daqiqa`;
+}
+async function checkUser(inputId, boxId) {
+  const v = ($('#' + inputId).value || '').trim().replace(/^@/, '');
+  const box = $('#' + boxId);
+  if (!v) return toast('Avval username kiriting', true);
+  box.innerHTML = '<div class="who"><div class="small mut">Tekshirilmoqda...</div></div>';
+  try {
+    const r = await api('/check_username?u=' + encodeURIComponent(v));
+    if (r.status === 'found') box.innerHTML = `<div class="who">${r.photo ? `<img src="${esc(r.photo)}" alt="">` : '<div class="av">👤</div>'}<div><b>${esc(r.name)}</b><div class="small mut">${esc(r.username)}</div></div><span class="okc">✓</span></div>`;
+    else if (r.status === 'notfound' || r.status === 'invalid') box.innerHTML = `<div class="who bad"><div class="av">❌</div><div><b>Topilmadi</b><div class="small">@${esc(v)} degan foydalanuvchi yo'q</div></div></div>`;
+    else if (r.status === 'channel' || r.status === 'bot') box.innerHTML = `<div class="who bad"><div class="av">⚠️</div><div><b>${esc(r.name || '')}</b><div class="small">Bu odam emas (${r.status === 'bot' ? 'bot' : 'kanal yoki guruh'})</div></div></div>`;
+    else box.innerHTML = '<div class="who warn"><div class="av">⚠️</div><div class="small">Tekshirib bo\'lmadi. Username to\'g\'riligiga o\'zingiz ishonch hosil qiling.</div></div>';
+  } catch (e) { box.innerHTML = ''; fail(e); }
+}
+
+/* ---------- NFT IJARA ---------- */
+async function vNft() {
+  view(`<h1>🖼 NFT ijara</h1><div class="mut" style="margin-bottom:14px">Telegram NFT gift, username va +888 raqamlarni kunlik ijaraga oling.</div><div id="nl">${skel(3)}</div>`);
+  try {
+    const cats = await api('/nft/categories');
+    $('#nl').innerHTML = cats.length ? cats.map(c => `<div class="row" onclick="push(vNftList,'${esc(c.category)}')"><div class="t">${esc(c.name)}</div><div class="mut small">${c.count} ta</div></div>`).join('') : '<div class="empty">Hozircha mavjud emas</div>';
+  } catch (e) { $('#nl').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+async function vNftList(cat, page = 1, q = '') {
+  S.nq = q; S.ncat = cat; S.nft = S.nft || {};
+  view(`<h1>${esc(NFTC[cat] || 'NFT')}</h1><input id="nq" placeholder="Qidirish va Enter..." value="${esc(q)}" style="margin-bottom:12px"><div id="nl">${skel(5)}</div>`);
+  $('#nq').onchange = () => vNftList(cat, 1, $('#nq').value.trim());
+  try {
+    const d = await api(`/nft/items?category=${encodeURIComponent(cat)}&search=${encodeURIComponent(q)}&page=${page}`);
+    d.items.forEach(x => S.nft[x.id] = x);
+    $('#nl').innerHTML = (d.items.length ? d.items.map(x => `<div class="row" onclick="nftSheet(${x.id})"><div class="t">${esc(x.name)}${x.collection ? `<div class="small mut">${esc(x.collection)}</div>` : ''}</div><div class="p">${money(x.price)}<div class="small mut" style="font-weight:600">/ kun</div></div></div>`).join('') : '<div class="empty">Hech narsa topilmadi</div>') +
+      (d.pages > 1 ? `<div style="display:flex;gap:10px;justify-content:center;align-items:center;margin-top:8px">${page > 1 ? `<button class="btn sec" onclick="vNftList(S.ncat,${page - 1},S.nq)">◀️</button>` : ''}<span class="mut">${page}/${d.pages}</span>${page < d.pages ? `<button class="btn sec" onclick="vNftList(S.ncat,${page + 1},S.nq)">▶️</button>` : ''}</div>` : '');
+  } catch (e) { $('#nl').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+function nftSheet(id) {
+  const it = S.nft[id]; let days = 0;
+  sheet(`<h2 style="margin-top:0">${esc(it.name)}</h2>${it.collection ? `<div class="small mut">${esc(it.collection)}</div>` : ''}
+  ${Object.entries(it.attributes || {}).slice(0, 5).map(([k, v]) => `<div class="small" style="margin-top:4px">• ${esc(k)}: ${esc(v)}</div>`).join('')}
+  <div style="margin:14px 0 8px" class="mut">Kunlik narx: <b style="color:var(--sun)">${money(it.price)}</b> · ${it.min_days}–${it.max_days} kun</div>
+  <div class="chips">${[1, 3, 7, 14, 30].filter(n => n >= it.min_days && n <= it.max_days).map(n => `<div class="chip" data-n="${n}">${n} kun</div>`).join('')}</div>
+  <label>Yoki kunlar sonini yozing</label><input id="dd" type="number" inputmode="numeric" placeholder="${it.min_days} – ${it.max_days}">
+  <div style="display:flex;justify-content:space-between;margin:14px 0 12px"><span class="mut">Jami</span><b id="nt" style="color:var(--sun);font-size:20px">—</b></div>
+  <button class="btn block" id="ngo" ${it.available === false ? 'disabled' : ''}>Ijaraga olish</button>
+  <div class="small mut" style="margin-top:10px">Boshlangan ijarani bekor qilib bo'lmaydi. Buyurtma bajarilmasa, pul qaytadi.</div>`);
+  const quote = async n => {
+    if (!n || n < it.min_days || n > it.max_days) { days = 0; $('#nt').textContent = '—'; return; }
+    days = n; $('#dd').value = n;
+    try { const q = await api(`/nft/quote?id=${id}&days=${n}`); $('#nt').textContent = money(q.price); } catch (e) { days = 0; $('#nt').textContent = '—'; fail(e); }
+  };
+  document.querySelectorAll('#sheet .chip').forEach(c => c.onclick = () => quote(+c.dataset.n));
+  $('#dd').onchange = () => quote(+$('#dd').value);
+  $('#ngo').onclick = async () => {
+    if (!days) return toast('Kunlar sonini tanlang', true);
+    $('#ngo').disabled = true;
+    try { await api('/nft/rent', {id, days}); toast('Buyurtma qabul qilindi ✅'); closeSheet(); await refreshMe(); setTab('profile'); }
+    catch (e) { fail(e); } finally { $('#ngo').disabled = false; }
+  };
+}
+function nftConnect(oid) {
+  sheet(`<h2 style="margin-top:0">🔗 Akkauntga ulash</h2><div class="small mut" style="margin-bottom:10px">1) fragment.com ga Telegram bilan kiring<br>2) «Connect TON» → «Copy Link»<br>3) Havolani (tc://...) shu yerga qo'ying</div>
+  <textarea id="tl" rows="3" placeholder="tc://..."></textarea><button class="btn block" id="tg2" style="margin-top:12px">Ulash</button>`);
+  $('#tg2').onclick = async () => {
+    $('#tg2').disabled = true;
+    try { await api('/nft/connect', {order_id: oid, link: $('#tl').value.trim()}); closeSheet(); toast('Ulandi ✅'); loadOrders(); }
+    catch (e) { fail(e); } finally { $('#tg2').disabled = false; }
+  };
+}
+async function nftCode(oid) {
+  try { const r = await api('/nft/code', {order_id: oid}); sheet(`<h2 style="margin-top:0">🔑 Kirish kodi</h2><div class="big" style="text-align:center;margin:14px 0;color:var(--sun)" onclick="copy('${esc(r.code)}')">${esc(r.code)}</div><div class="small mut" style="text-align:center">Bosib nusxalang</div>`); }
+  catch (e) { fail(e); }
+}
+function nftExtend(oid) {
+  let days = 0;
+  sheet(`<h2 style="margin-top:0">⏳ Ijarani uzaytirish</h2><div class="chips" style="margin-top:10px">${[1, 3, 7, 14, 30].map(n => `<div class="chip" data-n="${n}">+${n} kun</div>`).join('')}</div>
+  <label>Yoki kunlar sonini yozing</label><input id="ed" type="number" inputmode="numeric" placeholder="Masalan: 5">
+  <div style="display:flex;justify-content:space-between;margin:14px 0 12px"><span class="mut">Jami</span><b id="et" style="color:var(--sun);font-size:20px">—</b></div>
+  <button class="btn block" id="ego">Uzaytirish</button>`);
+  const quote = async n => {
+    if (!n || n < 1) { days = 0; return; }
+    days = n; $('#ed').value = n;
+    try { const q = await api(`/nft/quote?order=${oid}&days=${n}`); $('#et').textContent = money(q.price); } catch (e) { days = 0; $('#et').textContent = '—'; fail(e); }
+  };
+  document.querySelectorAll('#sheet .chip').forEach(c => c.onclick = () => quote(+c.dataset.n));
+  $('#ed').onchange = () => quote(+$('#ed').value);
+  $('#ego').onclick = async () => {
+    if (!days) return toast('Kunlar sonini tanlang', true);
+    $('#ego').disabled = true;
+    try { await api('/nft/extend', {order_id: oid, days}); closeSheet(); toast('Uzaytirildi ✅'); await refreshMe(); loadOrders(); }
+    catch (e) { fail(e); } finally { $('#ego').disabled = false; }
+  };
+}
+
+/* ---------- CHEK (skrinshot) ---------- */
+function compressImage(file, max = 1280) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onerror = rej;
+    fr.onload = () => {
+      const img = new Image();
+      img.onerror = rej;
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+function receiptSheet(id) {
+  let data = null;
+  sheet(`<h2 style="margin-top:0">📸 Chek skrinshoti</h2><div class="small mut" style="margin-bottom:12px">To'lov chekining skrinshotini yuklang. Summa, sana va karta ko'rinib tursin. Chek bo'lmasa, to'lov tasdiqlanmaydi.</div>
+  <label class="drop" for="rf"><div id="dp">📎 Rasm tanlash</div></label><input type="file" id="rf" accept="image/*" style="display:none">
+  <button class="btn block" id="rs2" style="margin-top:12px" disabled>Yuborish</button>`);
+  $('#rf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { data = await compressImage(f); $('#dp').innerHTML = `<img src="${data}" alt="" style="max-width:100%;max-height:230px;border-radius:12px">`; $('#rs2').disabled = false; }
+    catch (err) { toast("Rasmni o'qib bo'lmadi", true); }
+  };
+  $('#rs2').onclick = async () => {
+    $('#rs2').disabled = true;
+    try { await api(`/payments/${id}/receipt`, {image: data}); closeSheet(); toast('Chek yuborildi ✅'); $('#pay').innerHTML = ''; loadPay(); }
+    catch (e) { fail(e); $('#rs2').disabled = false; }
+  };
+}
+
+/* ---------- YORDAM, QO'LLANMA, OFFERTA ---------- */
+function vHelp() {
+  const sup = (S.me && S.me.support) || '';
+  const faq = [
+    ["Hisobni qanday to'ldiraman?", "«Hisobni to'ldirish» bo'limida summani kiriting, ko'rsatilgan kartaga o'tkazing va chek skrinshotini yuboring. Admin tasdiqlagach pul balansga tushadi."],
+    ["Buyurtma qancha vaqtda bajariladi?", "Ko'pchilik xizmatlar bir necha daqiqadan bir necha soatgacha. Bajarilgach botdan xabar olasiz."],
+    ["Pul qaytariladimi?", "Buyurtma bajarilmasa yoki bekor bo'lsa, summa balansga avtomatik qaytadi. Telegram raqamlari va boshlangan NFT ijarasi uchun pul qaytarilmaydi."],
+    ["Raqamga kod kelmasa nima qilaman?", "Telegram raqamlaridan tashqari raqamlarda SMS kelmasa, buyurtmani bekor qilib pulni qaytarib olasiz (Profil → Buyurtmalarim)."],
+    ["Gift, Stars va Premium qanday yetkaziladi?", "@username kiriting va «Tekshirish» ni bosing. Gift imkon bo'lsa avtomatik yuboriladi; Stars va Premiumni admin yetkazadi."],
+    ["Admin bilan qanday bog'lanaman?", "Pastdagi formani to'ldiring — javob botga keladi. Xohlasangiz, adminga to'g'ridan-to'g'ri yozishingiz ham mumkin."],
+  ];
+  view(`<h1>🆘 Yordam</h1>
+  <div class="helphero"><div class="hh">💬</div><div><b>Savolingiz bormi?</b><div class="small" style="opacity:.85;margin-top:2px">Yozing — admin javobini Telegram botga yuboradi.</div></div></div>
+  <h2>Tez-tez so'raladigan savollar</h2>
+  ${faq.map(([q, a]) => `<details class="faq"><summary>${esc(q)}</summary><div>${esc(a)}</div></details>`).join('')}
+  <h2>Muammoni yozing</h2>
+  <div class="card"><textarea id="hm" rows="5" maxlength="800" placeholder="Muammo yoki savolingizni batafsil yozing..."></textarea>
+    <div class="small mut" style="text-align:right;margin:4px 0 10px"><span id="hc">0</span>/800</div>
+    <button class="btn block" id="hs">📨 Yuborish</button>
+    ${sup ? `<button class="btn sec block" style="margin-top:8px" onclick="tg?tg.openTelegramLink('https://t.me/${esc(sup)}'):window.open('https://t.me/${esc(sup)}')">👤 Admin bilan to'g'ridan-to'g'ri</button>` : ''}</div>
+  <div style="display:flex;gap:8px;margin-top:4px"><button class="btn sec" style="flex:1" onclick="push(vDoc,'guide')">📚 Qo'llanma</button><button class="btn sec" style="flex:1" onclick="push(vDoc,'offer')">📜 Offerta</button></div>`);
+  $('#hm').oninput = () => { $('#hc').textContent = $('#hm').value.length; };
   $('#hs').onclick = async () => {
     const text = $('#hm').value.trim();
     if (text.length < 3) return toast('Xabar yozing', true);
     $('#hs').disabled = true;
-    try { await api('/tickets', {text}); closeSheet(); toast('Yuborildi ✅ Javob botga keladi'); }
+    try { await api('/tickets', {text}); $('#hm').value = ''; $('#hc').textContent = 0; toast('Yuborildi ✅ Javob botga keladi'); }
     catch (e) { fail(e); } finally { $('#hs').disabled = false; }
   };
+}
+async function vDoc(kind) {
+  const title = kind === 'offer' ? '📜 Offerta' : "📚 Qo'llanma";
+  view(`<h1>${title}</h1>${skel(5)}`);
+  try {
+    const d = await api('/docs');
+    const lines = String(d[kind] || '').split('\n');
+    const body = lines.slice(1).map(l => {
+      const t = l.trim();
+      if (!t) return '';
+      if (/^\d+\.\s+\S/.test(t) && !/^\d+\.\d/.test(t)) return `<h2>${esc(t)}</h2>`;
+      return `<p class="doc">${esc(t)}</p>`;
+    }).join('');
+    view(`<h1>${title}</h1><div class="card" style="padding:6px 16px 16px">${body}</div>`);
+  } catch (e) { view(`<h1>${title}</h1><div class="empty">${esc(e.message)}</div>`); }
 }
 async function vReferral() {
   view(skel(4));

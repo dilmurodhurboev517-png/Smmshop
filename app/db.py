@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS payments(
   user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
   method TEXT NOT NULL DEFAULT 'card',
   status TEXT NOT NULL DEFAULT 'pending',
-  note TEXT,
+  note TEXT, photo TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   checked_at TEXT
 );
@@ -79,6 +79,32 @@ CREATE TABLE IF NOT EXISTS promo_uses(
 CREATE TABLE IF NOT EXISTS balance_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL, delta INTEGER NOT NULL, reason TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS broadcasts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  admin_id INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'text',
+  text TEXT, file_id TEXT, target TEXT NOT NULL DEFAULT 'all', target_uid INTEGER,
+  status TEXT NOT NULL DEFAULT 'draft', total INTEGER NOT NULL DEFAULT 0,
+  sent INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+  hash TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at TEXT, finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS broadcast_log(
+  broadcast_id INTEGER NOT NULL, user_id INTEGER NOT NULL, status TEXT NOT NULL, error TEXT,
+  PRIMARY KEY(broadcast_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS design_texts(
+  key TEXT PRIMARY KEY, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS design_buttons(key TEXT PRIMARY KEY, label TEXT, style TEXT, icon TEXT);
+CREATE TABLE IF NOT EXISTS design_inline(src TEXT PRIMARY KEY, label TEXT, style TEXT, icon TEXT);
+CREATE TABLE IF NOT EXISTS design_history(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL, key TEXT NOT NULL, old TEXT, new TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS admins(
+  user_id INTEGER PRIMARY KEY, added_by INTEGER,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS reviews(
@@ -109,7 +135,7 @@ GIFTS = [
 ]
 
 DEFAULTS = {"markup": "20", "min_topup": "5000", "ref_bonus": "100", "markup_number": "10",
-            "stars_price": "220", "stars_min": "50", "stars_max": "100000", "stars_daily": "0"}
+            "gift_auto": "1", "stars_price": "220", "stars_min": "50", "stars_max": "100000", "stars_daily": "0"}
 
 
 def init():
@@ -120,11 +146,14 @@ def init():
             conn.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER")
         if "channel_msg_id" not in [r["name"] for r in conn.execute("PRAGMA table_info(promocodes)")]:
             conn.execute("ALTER TABLE promocodes ADD COLUMN channel_msg_id INTEGER")
+        if "photo" not in [r["name"] for r in conn.execute("PRAGMA table_info(payments)")]:
+            conn.execute("ALTER TABLE payments ADD COLUMN photo TEXT")
         if "posted" not in [r["name"] for r in conn.execute("PRAGMA table_info(orders)")]:
             conn.execute("ALTER TABLE orders ADD COLUMN posted INTEGER NOT NULL DEFAULT 0")
         for k, v in DEFAULTS.items():
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
         conn.execute("UPDATE settings SET value='10' WHERE key='markup_number' AND (value IS NULL OR value='')")
+        conn.execute("UPDATE broadcasts SET status='paused' WHERE status='running'")   # server qayta ishga tushsa, yarim yo'lda qolganlar pauzada
         if conn.execute("SELECT 1 FROM settings WHERE key='gifts_v2'").fetchone() is None:
             # eski (birinchi) Gift ro'yxatini olib tashlab, yangisini qo'yamiz. 1 Stars = 220 so'm
             for stars in (15, 25, 50, 100):

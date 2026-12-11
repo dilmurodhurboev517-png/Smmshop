@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import logging
 import time
@@ -91,7 +92,7 @@ async def auth(request: Request):
     u = db.one("SELECT * FROM users WHERE id=?", (tu["id"],))
     if u["banned"]:
         raise HTTPException(403, "Hisobingiz bloklangan")
-    if u["id"] not in config.ADMIN_IDS:
+    if u["id"] not in core.admin_ids():
         missing = await botapp.check_subs(u["id"])
         if missing:
             raise HTTPException(403, {"code": "subscribe", "channels": missing})
@@ -111,6 +112,8 @@ def order_view(o):
         "status_text": core.STATUS_UZ.get(o["status"], o["status"]),
         "number": res if o["category"] == "number" and res else None,
         "created_at": o["created_at"],
+        "nft": ({"kind": res.get("kind"), "item": res.get("item"), "days": res.get("days"), "end_at": res.get("end_at"),
+                 "connected": res.get("connected", False)} if (o["provider"] == "rentzone" and res) else None),
     }
 
 
@@ -148,6 +151,7 @@ async def home(u=Depends(auth)):
             counts[p["category"]] = counts.get(p["category"], 0) + 1
     sc = core.stars_config()
     counts["stars"] = 1 if sc["price"] > 0 else 0
+    counts["nft"] = 1 if providers.rentzone.configured else 0
     counts["number"] = 1 if (providers.locksmm.configured or (providers.fivesim.configured and core.fnum("rub_rate"))) else 0
     return {"counts": counts, "stars": {**sc, "used": core.stars_used_today(u["id"])}, "rating": core.reviews_summary()}
 
@@ -232,13 +236,22 @@ async def pay_create(b: PayIn, u=Depends(auth)):
     return core.create_payment(u["id"], b.amount)
 
 
-class SubmitIn(BaseModel):
-    note: str = Field(default="", max_length=200)
+class ReceiptIn(BaseModel):
+    image: str = Field(max_length=5_000_000)
 
 
-@api.post("/payments/{pid}/submit")
-async def pay_submit(pid: int, b: SubmitIn, u=Depends(auth)):
-    await core.submit_payment(u["id"], pid, b.note)
+@api.post("/payments/{pid}/receipt")
+async def pay_receipt(pid: int, b: ReceiptIn, u=Depends(auth)):
+    """Chek skrinshoti (JPG/PNG, base64). Rasm adminlarga yuboriladi va to'lov tekshiruvga o'tadi."""
+    try:
+        raw = base64.b64decode(b.image.split(",", 1)[-1], validate=False)
+    except Exception:
+        raise ApiError(400, "Rasm noto'g'ri")
+    if len(raw) < 1000 or len(raw) > 3_500_000:
+        raise ApiError(400, "Rasm hajmi 3 MB dan oshmasin")
+    if not (raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG")):
+        raise ApiError(400, "Faqat JPG yoki PNG rasm yuboring")
+    await core.submit_payment(u["id"], pid, "", None, raw)
     return {"ok": True}
 
 
@@ -280,6 +293,93 @@ async def referrals(u=Depends(auth)):
         "count": cnt, "earned": earned,
         "recent": [{"name": ((r["first_name"] or "Do'st")[:1]) + "***", "date": r["created_at"][:10]} for r in rows],
     }
+
+
+@api.get("/docs")
+async def docs_get(u=Depends(auth)):
+    return core.docs()
+
+
+_chk_log: dict = {}
+
+
+@api.get("/check_username")
+async def check_username(u: str, user=Depends(auth)):
+    now = time.time()
+    _chk_log[user["id"]] = [t for t in _chk_log.get(user["id"], []) if now - t < 60]
+    if len(_chk_log[user["id"]]) >= 20:
+        raise ApiError(429, "Juda ko'p so'rov. Biroz kuting")
+    _chk_log[user["id"]].append(now)
+    return await core.lookup_username(u)
+
+
+# ---------- NFT ijara ----------
+@api.get("/nft/categories")
+async def nft_cats(u=Depends(auth)):
+    return await core.nft_categories()
+
+
+@api.get("/nft/items")
+async def nft_items_ep(category: str = "", search: str = "", page: int = 1, u=Depends(auth)):
+    return await core.nft_items(category, search[:40], page, 10)
+
+
+@api.get("/nft/item")
+async def nft_item_ep(id: int, u=Depends(auth)):
+    return await core.nft_item(id)
+
+
+@api.get("/nft/quote")
+async def nft_quote_ep(days: int, id: int = None, order: int = None, u=Depends(auth)):
+    if order is not None:
+        o = db.one("SELECT provider_order_id FROM orders WHERE id=? AND user_id=? AND provider='rentzone'", (order, u["id"]))
+        if not o:
+            raise ApiError(404, "Buyurtma topilmadi")
+        return await core.nft_quote(days, order=int(o["provider_order_id"]))
+    if id is None:
+        raise ApiError(400, "Mahsulot ko'rsatilmagan")
+    return await core.nft_quote(days, item_id=id)
+
+
+class NftRent(BaseModel):
+    id: int
+    days: int
+
+
+@api.post("/nft/rent")
+async def nft_rent_ep(b: NftRent, u=Depends(auth)):
+    return order_view(await core.nft_rent(u["id"], b.id, b.days))
+
+
+class NftLink(BaseModel):
+    order_id: int
+    link: str = Field(max_length=2000)
+
+
+@api.post("/nft/connect")
+async def nft_connect_ep(b: NftLink, u=Depends(auth)):
+    await core.nft_connect(u["id"], b.order_id, b.link)
+    return {"ok": True}
+
+
+class NftOrder(BaseModel):
+    order_id: int
+
+
+@api.post("/nft/code")
+async def nft_code_ep(b: NftOrder, u=Depends(auth)):
+    return {"code": await core.nft_code(u["id"], b.order_id)}
+
+
+class NftExtend(BaseModel):
+    order_id: int
+    days: int
+
+
+@api.post("/nft/extend")
+async def nft_extend_ep(b: NftExtend, u=Depends(auth)):
+    await core.nft_extend(u["id"], b.order_id, b.days)
+    return {"ok": True}
 
 
 @api.get("/leaderboard")
@@ -550,7 +650,7 @@ async def smm_sync():
     return {"added": added, "updated": updated}
 
 
-SETTING_KEYS = ["markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "sub_channels", "promo_channel", "order_channel", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "stars_daily", "card_number", "card_owner", "support_username"]
+SETTING_KEYS = ["markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "markup_nft", "gift_auto", "offer_text", "guide_text", "sub_channels", "promo_channel", "order_channel", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "stars_daily", "card_number", "card_owner", "support_username"]
 
 
 @adm.get("/settings", dependencies=[Depends(admin_auth)])
@@ -562,7 +662,7 @@ async def settings_get():
 async def settings_set(body: dict):
     for k, v in body.items():
         if k in SETTING_KEYS:
-            if k in ("markup", "markup_number", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "stars_daily"):
+            if k in ("markup", "markup_number", "markup_nft", "gift_auto", "usd_rate", "rub_rate", "min_topup", "ref_bonus", "stars_price", "stars_min", "stars_max", "stars_cost", "stars_daily"):
                 try:
                     if float(v or 0) < 0:
                         raise ValueError
@@ -615,6 +715,16 @@ async def payments_admin(status: str = "", page_: int = 1):
     if status:
         return db.q(base + " WHERE p.status=? ORDER BY p.id DESC LIMIT ? OFFSET ?", (status, size, (pg - 1) * size))
     return db.q(base + " ORDER BY p.id DESC LIMIT ? OFFSET ?", (size, (pg - 1) * size))
+
+
+@adm.get("/payments/{pid}/photo", dependencies=[Depends(admin_auth)])
+async def pay_photo(pid: int):
+    p = db.one("SELECT photo FROM payments WHERE id=?", (pid,))
+    if not p or not p["photo"] or not botapp.bot:
+        raise HTTPException(404, "Chek yo'q")
+    f = await botapp.bot.get_file(p["photo"])
+    buf = await botapp.bot.download_file(f.file_path)
+    return Response(content=buf.read(), media_type="image/jpeg")
 
 
 @adm.post("/payments/{pid}/approve", dependencies=[Depends(admin_auth)])
@@ -677,6 +787,13 @@ async def api_status():
             out["locksmm"].update(ok=True, detail=f"Balans: {lb.get('balance')} so'm")
         except providers.ProviderError as e:
             out["locksmm"]["detail"] = str(e)
+    out["rentzone"] = {"configured": providers.rentzone.configured, "ok": False, "detail": ""}
+    if providers.rentzone.configured:
+        try:
+            rb = await providers.rentzone.balance()
+            out["rentzone"].update(ok=True, detail=f"Balans: {rb.get('balance')} so'm")
+        except providers.ProviderError as e:
+            out["rentzone"]["detail"] = str(e)
     out["claude"] = {"configured": bool(config.ANTHROPIC_API_KEY), "ok": bool(config.ANTHROPIC_API_KEY), "detail": config.CLAUDE_MODEL}
     out["card"] = {"configured": bool(db.get_setting("card_number")), "ok": bool(db.get_setting("card_number")), "detail": ""}
     out["rates"] = {"usd_rate": core.fnum("usd_rate"), "rub_rate": core.fnum("rub_rate")}

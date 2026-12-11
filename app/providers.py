@@ -172,6 +172,65 @@ class LockSMM:
         return await self.call("balance")
 
 
+class RentZone:
+    """rentzone.uz — Telegram NFT (gift, username, +888 raqam) kunlik ijarasi. Narxlar so'mda."""
+
+    @property
+    def configured(self) -> bool:
+        return bool(config.RENTZONE_API_KEY)
+
+    async def call(self, action, **params):
+        if not self.configured:
+            raise ProviderError("RentZone API ulanmagan")
+        body = {"key": config.RENTZONE_API_KEY, "action": action, "lang": "uz"}
+        body.update({k: v for k, v in params.items() if v is not None})
+        try:
+            async with httpx.AsyncClient(timeout=45) as c:
+                r = await c.post(config.RENTZONE_API_URL, data=body)
+            data = r.json()
+        except Exception as e:
+            log_api("rentzone", False, e)
+            raise ProviderError("RentZone bilan aloqa xatosi", {"code": "network"})
+        if not isinstance(data, dict):
+            raise ProviderError("RentZone noto'g'ri javob qaytardi", {"code": "network"})
+        if "error" in data:
+            log_api("rentzone", False, f"{action}: {data.get('code')} {data.get('error')}")
+            raise ProviderError(str(data["error"]), data)
+        log_api("rentzone", True, action)
+        return data
+
+    async def balance(self):
+        return await self.call("balance")
+
+    async def categories(self):
+        return (await self.call("categories")).get("categories", [])
+
+    async def items(self, **f):
+        return await self.call("items", **f)
+
+    async def item(self, id):
+        return (await self.call("item", id=id)).get("item", {})
+
+    async def price(self, days, id=None, order=None):
+        return await self.call("price", id=id, order=order, days=days)
+
+    async def rent(self, id, days, max_price):
+        return await self.call("rent", id=id, days=days, max_price=max_price)
+
+    async def status(self, order):
+        return (await self.call("status", order=order)).get("order", {})
+
+    async def connect(self, order, link):
+        return await self.call("connect", order=order, link=link)
+
+    async def code(self, order):
+        return await self.call("code", order=order)
+
+    async def extend(self, order, days, max_price):
+        return await self.call("extend", order=order, days=days, max_price=max_price)
+
+
 smm = SMM()
 fivesim = FiveSim()
 locksmm = LockSMM()
+rentzone = RentZone()

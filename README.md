@@ -29,7 +29,8 @@ Boshqa variantlar: **Render** (`render.yaml`, disk uchun pullik plan kerak) yoki
 | Xizmat | O'zgaruvchilar |
 |---|---|
 | SMM panel (standart v2 API: `services`, `add`, `status`, `balance`) | `SMM_API_URL`, `SMM_API_KEY`, so'ng Mahsulotlar → «SMM xizmatlarini yuklash» |
-| Virtual raqamlar (5sim) | `FIVESIM_API_KEY` |
+| Virtual raqamlar (locksmm.uz, tavsiya) | `LOCKSMM_API_KEY` (narxlar so'mda, kurs kerak emas) |
+| Virtual raqamlar (5sim, muqobil) | `FIVESIM_API_KEY` |
 | AI yordamchi (Claude) | `ANTHROPIC_API_KEY` |
 
 API ulanmagan mahsulot Mini App'da ko'rinmaydi. Narxlar API'dan olinadi, ustama admin paneldan.
@@ -48,3 +49,17 @@ Mijoz summa kiritadi → kartangiz ko'rsatiladi → «To'lov qildim» → siz ba
 - Mini App so'rovlari Telegram `initData` imzosi (bot tokeni bilan HMAC) orqali tekshiriladi.
 - Admin: imzolangan httpOnly cookie, urinishlar cheklangan. Webhook yo'li va sarlavhasi maxfiy.
 - Token chat yoki ommaviy joyda ko'ringan bo'lsa, BotFather'da `/revoke` qilib yangilang.
+
+## LockSMM eslatmalari
+
+- LockSMM xarid qilingan IP'ni eslab qoladi. Railway IP'si o'zgarishi mumkin, shuning uchun LockSMM botida «API Sozlash → IP Cheklovi» ni **o'chiring**.
+- Telegram raqamini bekor qilib bo'lmaydi va pul qaytmaydi (LockSMM qoidasi). Boshqa tarmoqlarda SMS kelmasa pul qaytadi.
+- Admin paneldagi «Raqamlar ustamasi» faqat raqamlarga ta'sir qiladi.
+
+## Qo'shimcha imkoniyatlar
+
+- **NFT ijara (RentZone):** `RENTZONE_API_KEY`. Narx = RentZone narxi + ustama (admin sozlamalarida, standart 10%).
+- **Gift avto-yuborish:** gift botning Stars balansidan to'lanadi (Boshqaruv → Gift holati). Qabul qiluvchi botga kirgan bo'lishi kerak.
+- **Dizayn boshqaruvi:** Boshqaruv → 🎨 Dizayn boshqaruvi (matnlar, menyu/inline tugmalar, ranglar, premium emoji). Premium emoji faqat bot egasida Telegram Premium bo'lsa ishlaydi.
+- **Xabar yuborish:** Boshqaruv → 📨 Foydalanuvchilarga xabar yuborish (hammaga yoki ID bo'yicha; matn, rasm, video, fayl).
+- **Chek skrinshoti** to'ldirishda majburiy; **majburiy obuna** cheksiz kanal; **offerta/qo'llanma** admin tahrirlaydi.
